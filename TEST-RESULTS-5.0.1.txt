@@ -1,0 +1,48 @@
+test_calibration (test_417.Updates.test_calibration) ... ok
+test_replay_settlement (test_417.Updates.test_replay_settlement) ... ok
+test_audit_drain_reopen_and_queue_limit (test_50.AdaptiveTests.test_audit_drain_reopen_and_queue_limit) ... ok
+test_engine_integration_offline (test_50.AdaptiveTests.test_engine_integration_offline) ... ok
+test_forecast_trace_reconciles (test_50.AdaptiveTests.test_forecast_trace_reconciles) ... ok
+test_gate_priority (test_50.AdaptiveTests.test_gate_priority) ... ok
+test_reviews_partial_and_settlement (test_50.AdaptiveTests.test_reviews_partial_and_settlement) ... ok
+test_validation_and_duplicates (test_50.AdaptiveTests.test_validation_and_duplicates) ... ok
+test_independent_rest_recovery_one_sided (test_501.ContinuityTests.test_independent_rest_recovery_one_sided) ... ok
+test_live_partial_last_known_recovered (test_501.ContinuityTests.test_live_partial_last_known_recovered) ... ok
+test_new_market_does_not_inherit_old_prediction (test_501.ContinuityTests.test_new_market_does_not_inherit_old_prediction) ... ok
+test_one_sided_book_does_not_become_executable_forecast (test_501.ContinuityTests.test_one_sided_book_does_not_become_executable_forecast) ... ok
+test_spot_only_updates_with_no_executable_books (test_501.ContinuityTests.test_spot_only_updates_with_no_executable_books) ... ok
+test_book_sequence (test_engine.Tests.test_book_sequence) ... ok
+test_early_loss_policy (test_engine.Tests.test_early_loss_policy) ... ok
+test_early_sale (test_engine.Tests.test_early_sale) ... ok
+test_fee_and_partial_depth (test_engine.Tests.test_fee_and_partial_depth) ... ok
+test_full_entry_window (test_engine.Tests.test_full_entry_window) ... ok
+test_journal (test_engine.Tests.test_journal) ... ok
+test_prediction_history (test_engine.Tests.test_prediction_history) ... ok
+test_predictive_forecast (test_engine.Tests.test_predictive_forecast) ... ok
+test_priority_exit (test_engine.Tests.test_priority_exit) ... ok
+test_protective_exit (test_engine.Tests.test_protective_exit) ... ok
+test_resolution_guard (test_engine.Tests.test_resolution_guard) ... ok
+test_snapshot_freshness (test_engine.Tests.test_snapshot_freshness) ... ok
+test_causal (test_intelligence.Intelligence.test_causal) ... ok
+test_empty (test_intelligence.Intelligence.test_empty) ... ok
+test_replay_empty (test_intelligence.Intelligence.test_replay_empty) ... ok
+test_large_history_migration_and_publish (test_performance.Performance.test_large_history_migration_and_publish) ... ok
+test_defaults (test_policy.Policy.test_defaults) ... ok
+test_eight_percent_cap (test_policy.Policy.test_eight_percent_cap) ... ok
+test_hold (test_policy.Policy.test_hold) ... ok
+test_manual (test_policy.Policy.test_manual) ... ok
+test_sizing (test_policy.Policy.test_sizing) ... ok
+test_multiple_partial_settlement (test_positions.Lots.test_multiple_partial_settlement) ... ok
+test_settlement (test_research.Research.test_settlement) ... ok
+test_time (test_research.Research.test_time) ... ok
+test_adaptive_exit (test_strategy_4193.StrategyTests.test_adaptive_exit) ... ok
+test_risk (test_strategy_4193.StrategyTests.test_risk) ... ok
+test_migrate_reenter_settle (test_upgrade.Upgrade.test_migrate_reenter_settle) ... ok
+test_one_sided (test_upgrade.Upgrade.test_one_sided) ... ok
+test_speculative (test_upgrade.Upgrade.test_speculative) ... ok
+
+----------------------------------------------------------------------
+Ran 42 tests in 0.494s
+
+OK
+Not run: live API connectivity/soak, native Windows GUI and installer.

@@ -1,0 +1,29 @@
+Prediction Lab 5.1 — offline verification
+Base: 5.0.3 Windows source.
+Environment: Linux/Python; no Windows desktop or direct public market feed test.
+
+Commands:
+  python -m unittest discover -v
+  python -m py_compile *.py
+  python -c "import app, engine, decision, audit, learning, performance, rendering, continuity, shadow, exports"
+  python benchmark.py
+
+62 unit/integration tests passed, including 53 previous regression tests and 9 new tests:
+- official target cache survives reopen and refuses wrong slug/condition/token pair/end
+- complementary quote interval is monitoring-only with no executable forecast/order
+- one-bound/crossed interval does not invent a forecast
+- new settings validated; per-asset exposure headroom
+- independent threshold shadow entries, deduplication and official settlement
+- opportunity review dedup and partial-sale original purchase counts
+- old book delta invalidation
+- atomic CSV/database exports; journal overwrite refusal
+- non-finite audit feature normalization and writer drain
+
+Synthetic benchmark, same machine and workload (40 evaluate+publish iterations):
+5.0.3: median 25.7 ms, p95 32.0 ms, max 33.4 ms.
+5.1: median 16.5 ms, p95 29.1 ms, max 30.4 ms.
+Approx. 36% lower median in this run; not a guarantee of Windows responsiveness or live latency.
+5.1 benchmark before final UI-only file export changes. Benchmark does not simulate live network load.
+
+Not verified: native Windows installer, Tk rendering and DPI, real public endpoint response/rate limits, live settlement, profitability, fillability outside local simulation.
+Existing source, tests and migration logic retained; startup paused; SQLite additions only.
