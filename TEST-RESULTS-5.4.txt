@@ -1,0 +1,31 @@
+Prediction Lab 5.4 — offline development verification
+====================================================
+88/88 unittest tests passed (78 existing, 10 new).
+python -m py_compile *.py passed.
+New tests cover configuration and old policy preservation, scenario bounds
+and missing inputs, sizing tiers and hard caps, actual engine fills and cash
+accounting, rejecting small fills, no ROI-only exits during outages,
+matched paper research portfolios, settlement retry fairness, extended
+outage/wrong-market identity/official recovery/idempotent settlement, and
+offline quote validation without future price availability.
+
+Synthetic benchmark (12 markets, 20k historical rows, 40 evaluate+publish
+cycles, paused mode, same development host):
+Legacy: median 13.6 ms, p95 24.4 ms, max 33.1 ms.
+Forward: median 15.5 ms, p95 34.2 ms, max 42.9 ms.
+Not a live or Windows benchmark. Previously recorded 5.3 results are not
+an exact paired comparison. Forward research writes are not included when
+paused. Larger datasets, user hardware, and network delays may differ.
+
+Offline quote validation ran against a user-provided prior session export.
+Approximate old inputs and sparse samples do not validate the forecast;
+five-minute estimates did not improve on the unchanged-bid reference.
+No private journal, export, or session data is included.
+
+Limitations: native Windows runtime/installer and live APIs not tested.
+No independent official target provider; outage recovery uses the existing
+official endpoint. Nine-point scenarios are heuristic, not calibrated
+first-passage probabilities, and the quote estimate is not a guaranteed
+executable price. No automated forward scale-ins/partial exits, automatic
+learning promotion, or real-money execution. Existing SQLite schema and
+prior policies remain. Total loss of a simulated position is possible.

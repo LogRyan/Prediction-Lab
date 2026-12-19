@@ -1,6 +1,7 @@
 """Independent persistent paper wallets, sharing the live market feed."""
-import json, shadow, adaptive
-NAMES=('Control','Patient','Aggressive','Reversal','Adaptive','Settlement')+tuple(shadow.POLICIES)
+import json, shadow, adaptive, forward
+FORWARD_NAMES=('Forward / hold','Forward / manage')
+NAMES=('Control','Patient','Aggressive','Reversal','Adaptive','Settlement')+tuple(shadow.POLICIES)+FORWARD_NAMES
 SCHEMA='''CREATE TABLE IF NOT EXISTS research_trades(id INTEGER PRIMARY KEY,session INTEGER,strategy TEXT,slug TEXT,side TEXT,at REAL,end REAL,qty REAL,cost REAL,exit_at REAL,pnl REAL,reason TEXT,peak REAL DEFAULT 0,post_peak REAL,settlement REAL,detail TEXT); CREATE INDEX IF NOT EXISTS research_active ON research_trades(session,slug) WHERE pnl IS NULL; CREATE INDEX IF NOT EXISTS research_group ON research_trades(session,strategy); CREATE UNIQUE INDEX IF NOT EXISTS research_once ON research_trades(session,strategy,slug);'''
 def phase_exit(roi,left,duration,spot,change,prob):
     phase=left/duration
@@ -16,6 +17,7 @@ def step(e,m,sides,now,fill_fn,sale_fn,fee_fn,exit_fn,spot):
         rows=e.j.rows('SELECT * FROM research_trades WHERE session=? AND slug=?',(sid,m['slug']))
         by={r['strategy']:r for r in rows}
         for name in NAMES:
+            if name in FORWARD_NAMES:continue
             r=by.get(name)
             if r:
                 _,_,p,b=next(x for x in sides if x[1]==r['side']); sale=sale_fn(b.bids,r['qty'],m['fee'])
@@ -72,3 +74,43 @@ def stats(db,sid):
 def diagnostics(db,sid):
     rows=db.execute("SELECT strategy, sum(CASE WHEN pnl>0 THEN pnl ELSE 0 END), -sum(CASE WHEN pnl<0 THEN pnl ELSE 0 END), avg(CASE WHEN pnl IS NOT NULL THEN pnl/nullif(cost,0) END), avg(exit_at-at), avg(CASE WHEN post_peak IS NOT NULL AND pnl IS NOT NULL THEN max(0,post_peak-pnl) END) FROM research_trades WHERE session=? GROUP BY strategy",(sid,))
     return {n:dict(profit_factor=w/l if l else None,roi=roi,hold=hold,missed=missed) for n,w,l,roi,hold,missed in rows}
+
+def forward_step(e,m,sides,plans,now,sale_fn):
+    """Matched one-entry pair, independent $1k portfolios. No primary orders."""
+    if not e.running or not m['accept'] or m['end']-now<=2:return
+    db=e.j.db;sid=e.s
+    with db:
+        rows=e.j.rows('SELECT * FROM research_trades WHERE session=? AND slug=? AND strategy IN (?,?)',(sid,m['slug'],*FORWARD_NAMES))
+        if rows:
+            for r in rows:
+                if r['strategy']!=FORWARD_NAMES[1] or r['pnl'] is not None:continue
+                book=next(x[3] for x in sides if x[1]==r['side'])
+                if not book.sellable(now):continue
+                sale=sale_fn(book.bids,r['qty'],m['fee'])
+                reason,evidence=forward.exit_decision(r,sale,plans.get(r['side']),now)
+                if reason:
+                    detail=json.loads(r['detail']);detail['forward_exit']=evidence
+                    db.execute('UPDATE research_trades SET pnl=?,exit_at=?,reason=?,detail=? WHERE id=? AND pnl IS NULL',(sale['net']-r['cost'],now,reason,json.dumps(detail),r['id']))
+            return
+        if now-m['start']<{5:15,15:30,60:60}[m['minutes']]:return
+        candidates=[x for x in sides if plans.get(x[1]) and plans[x[1]]['edge']>=e.cfg['paper_min_edge_pp']/100 and x[3].ask-x[3].bid<=.05 and x[3].fresh(now)]
+        if not candidates:return
+        _,side,p,book=max(candidates,key=lambda x:plans[x[1]]['edge'])
+        plan=plans[side]; budgets=[]
+        for name in FORWARD_NAMES:
+            realized,exposure,asset_exposure,direction_exposure,count=db.execute(
+                """SELECT coalesce(sum(pnl),0),coalesce(sum(CASE WHEN pnl IS NULL THEN cost ELSE 0 END),0),
+                coalesce(sum(CASE WHEN pnl IS NULL AND slug LIKE ? THEN cost ELSE 0 END),0),
+                coalesce(sum(CASE WHEN pnl IS NULL AND side=? THEN cost ELSE 0 END),0),count(CASE WHEN pnl IS NULL THEN 1 END)
+                FROM research_trades WHERE session=? AND strategy=?""",(m['asset'].lower()+'-%',side,sid,name)).fetchone()
+            if count>=12:return
+            equity=1000+realized
+            budgets.append(forward.allocation(equity-exposure,equity,exposure,asset_exposure,direction_exposure,plan,e.cfg))
+        budget=min(x['budget'] for x in budgets)
+        minimum=max(x['minimum_meaningful'] for x in budgets)
+        from engine import edge_fill
+        fill=edge_fill(book.asks,budget,m['fee'],min(.99,book.ask+.01),plan['continuation_value'],e.cfg['paper_min_edge_pp']/100)
+        if fill['qty']<max(1,m['minsize']) or fill['total']+.01<max(minimum,e.cfg['minimum']):return
+        detail=json.dumps({'prob':p,'quote':book.ask,'version':'5.4','forward_plan':plan,'fill':fill,'entry_type':'shadow'})
+        for name in FORWARD_NAMES:
+            db.execute('INSERT OR IGNORE INTO research_trades(session,strategy,slug,side,at,end,qty,cost,detail) VALUES(?,?,?,?,?,?,?,?,?)',(sid,name,m['slug'],side,now,m['end'],fill['qty'],fill['total'],detail))

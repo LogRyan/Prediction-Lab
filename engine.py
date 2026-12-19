@@ -5,7 +5,7 @@ from pathlib import Path
 import websockets
 import research
 import intelligence
-import decision, audit, learning, performance, continuity, policy, telemetry, storage, adaptive
+import decision, audit, learning, performance, continuity, policy, telemetry, storage, adaptive, forward
 
 ASSETS = ('BTC','ETH','SOL','XRP')
 DURATIONS = {5:'5m',15:'15m',60:'1h'}
@@ -14,7 +14,7 @@ DATA='https://data-api.polymarket.com/v2/'
 CLOB_BOOK='https://clob.polymarket.com/book'
 MARKET_WS='wss://ws-subscriptions-clob.polymarket.com/ws/market'
 SPOT_WS='wss://ws-feed.exchange.coinbase.com'
-DEFAULT={'wallet':1000.,'risk':8.0,'drawdown':15.,'stop':False,'assets':list(ASSETS),'durations':list(DURATIONS),'edge':5.,'delay':1000,'minimum':2.0,'min_roi':10.,'min_profit':.50,'take_profit':20.,'paper_sizing':'Target allocation','paper_target_pct':2.0,'paper_min_edge_pp':1.0,'paper_reentry_ms':2000,'paper_scale_in':False,'paper_policy':policy.BASELINE,'logging_profile':'Balanced'}
+DEFAULT={'wallet':1000.,'risk':8.0,'drawdown':15.,'stop':False,'assets':list(ASSETS),'durations':list(DURATIONS),'edge':5.,'delay':1000,'minimum':2.0,'min_roi':10.,'min_profit':.50,'take_profit':20.,'paper_sizing':'Target allocation','paper_target_pct':2.0,'paper_min_edge_pp':1.0,'paper_reentry_ms':2000,'paper_scale_in':False,'paper_policy':policy.BASELINE,'logging_profile':'Balanced','forward_min_pct':1.,'forward_exposure_pct':30.}
 
 def stamp(s):
     try:
@@ -87,7 +87,7 @@ def simulate_fill(asks,budget,rate,max_price=0.99):
     return {'qty':qty,'cost':cost,'fee':fees,'total':cost+fees,'avg':cost/qty if qty else 0.,'levels':levels}
 
 # Conservative research strategy; no fitted parameters from the trade export.
-STRATEGY='5.3 / adaptive decision'
+STRATEGY='5.4 / forward intelligence'
 MIN_EDGE=.035
 MAX_EXPOSURE=.18
 MAX_POSITION=.08
@@ -120,7 +120,7 @@ def upside_allocation(roi):
 
 def fixed_config(cfg):
     config={**DEFAULT}
-    for key,lo,hi in (('wallet',1,1e9),('risk',.01,100),('drawdown',.01,100),('edge',.01,100),('delay',0,10000),('minimum',.01,1e6),('min_roi',10,10000),('min_profit',0,1e6),('take_profit',.01,10000)):
+    for key,lo,hi in (('wallet',1,1e9),('risk',.01,100),('drawdown',.01,100),('edge',.01,100),('delay',0,10000),('minimum',.01,1e6),('min_roi',10,10000),('min_profit',0,1e6),('take_profit',.01,10000),('forward_min_pct',.25,5),('forward_exposure_pct',5,30)):
         try:
             value=float(cfg.get(key,DEFAULT[key]))
             if math.isfinite(value) and lo<=value<=hi:config[key]=min(8.,value) if key=='risk' else value
@@ -219,10 +219,10 @@ def entry_profitability(fill,cfg):
     if gain<cfg.get('min_profit',.50)-1e-9: return 'Potential profit below minimum'
     return None
 
-def entry_guard(m,side,prob,book,mode,opened,exposure,equity,now):
+def entry_guard(m,side,prob,book,mode,opened,exposure,equity,now,exposure_limit=MAX_EXPOSURE):
     if m['end']-now<=2: return 'Too close to expiration'
     if not 0<book.ask<1: return 'Invalid price'
-    if len(opened)>=12 or exposure>=equity*MAX_EXPOSURE: return 'Portfolio exposure limit'
+    if len(opened)>=12 or exposure>=equity*exposure_limit: return 'Portfolio exposure limit'
     return None
 
 def exit_momentum(spot,history,side,now):
@@ -482,7 +482,7 @@ class Engine:
         fill=simulate_fill(b.asks,amount,m['fee'],min(.99,b.ask+.03))
         if fill['total']<self.cfg['minimum'] or fill['qty']<max(1,m['minsize']): return blocked('insufficient executable size')
         context=self.context(m['asset'],now); v=next((v for v in getattr(self,'views',[]) if v['slug']==slug),{}); p=v.get('prob'); p=(p if side=='UP' else 1-p) if p is not None else None
-        detail={'entry_type':'manual','strategy':STRATEGY,'context':context,'requested_amount':amount,'sizing':'automatic user override','fee_rate':m['fee'],'levels':fill['levels']}
+        detail={'entry_type':'manual','strategy':STRATEGY,'context':context,'requested_amount':amount,'sizing':'user override','fee_rate':m['fee'],'levels':fill['levels'],'bot_snapshot':{k:v.get(k) for k in ('reason','side','prob','forecast_status','forward_plans','allocation','value_checks')}}
         if not b.current(time.time()) or m['end']<=time.time():return blocked('quote expired before commit')
         if self.j.enter(self.s,m,side,p,b.ask,fill,now,detail,allow_repeat=True,allow_multiple=True): self.log(f'MANUAL BUY {slug} {side} ${fill["total"]:.2f}')
         else: blocked('existing open position or insufficient cash')
@@ -497,7 +497,9 @@ class Engine:
         sale=simulate_sale(b.bids,t['qty']*fraction,m['fee'])
         if not sale['complete']: self.log('Manual sale blocked: insufficient bid liquidity'); return
         if not b.sellable(time.time()) or m['end']<=time.time():return self.log('Manual sale blocked: quote expired')
-        if self.j.sell(self.s,slug,sale,now,'Manual user override',self.context(m['asset'],now),t['trade_id']):
+        v=next((v for v in getattr(self,'views',[]) if v['slug']==slug),{})
+        context=dict(self.context(m['asset'],now),bot_snapshot={k:v.get(k) for k in ('reason','side','prob','forecast_status','forward_plans','allocation','value_checks')})
+        if self.j.sell(self.s,slug,sale,now,'Manual user override',context,t['trade_id']):
             with self.j.db: self.j.history(self.s,m,now,'MANUAL_EXIT_CONTEXT',self.context(m['asset'],now))
             self.log(f"MANUAL SOLD {slug} | P/L ${sale['net']-(t['cost']+t['fee'])*fraction:.2f}")
     async def discovery(self):
@@ -657,19 +659,32 @@ class Engine:
                 await asyncio.sleep(10)
     async def settlement(self):
         while True:
-            now=time.time(); pending=self.j.rows('SELECT DISTINCT slug FROM predictions WHERE outcome IS NULL AND end<=? UNION SELECT DISTINCT slug FROM trades WHERE outcome IS NULL AND end<=? UNION SELECT slug FROM history_markets WHERE end<=? AND settled=0 UNION SELECT DISTINCT slug FROM research_trades WHERE end<=? AND settlement IS NULL',(now,now,now,now))
-            async def check(row):
+            now=time.time()
+            held=self.j.rows('SELECT slug,min(end) AS end FROM trades WHERE outcome IS NULL AND end<=? GROUP BY slug',(now,))
+            pending=self.j.rows('SELECT DISTINCT slug FROM predictions WHERE outcome IS NULL AND end<=? UNION SELECT DISTINCT slug FROM trades WHERE outcome IS NULL AND end<=? UNION SELECT slug FROM history_markets WHERE end<=? AND settled=0 UNION SELECT DISTINCT slug FROM research_trades WHERE end<=? AND settlement IS NULL',(now,now,now,now))
+            held_slugs={r['slug'] for r in held}; active={r['slug'] for r in pending}
+            retry={k:v for k,v in getattr(self,'settlement_retry',{}).items() if k in active}
+            batch=forward.settlement_batch(active,held_slugs,retry)
+            async def check(key):
                 try:
-                    result=winner(await fetch(GAMMA+row['slug']));
-                    if result: self.j.settle(row['slug'],result); self.log(f"Official settlement: {row['slug']} → {result}")
-                except Exception: pass
-            retry=getattr(self,'settlement_retry',{})
-            active={r['slug'] for r in pending}; retry={k:v for k,v in retry.items() if k in active}
-            batch=sorted(pending,key=lambda r:(retry.get(r['slug'],0),r['slug']))[:12]
-            for r in batch:retry[r['slug']]=now
+                    event=await fetch(GAMMA+key)
+                    market=event['markets'][0]
+                    if market.get('slug')!=key: return 'identity mismatch'
+                    result=winner(event)
+                    if result in ('UP','DOWN'):
+                        self.j.settle(key,result);self.log(f"Official settlement: {key} → {result}")
+                        return 'resolved'
+                    return 'awaiting official outcome'
+                except Exception as exc: return 'error: '+str(exc)[:80]
+            for key in batch:retry[key]=now
             self.settlement_retry=retry
-            await asyncio.gather(*(check(r) for r in batch))
-            self.status['Settlement']=f'{len(pending)} expired markets awaiting official close'; await asyncio.sleep(8)
+            results=await asyncio.gather(*(check(key) for key in batch))
+            errors=[x for x in results if x.startswith('error:') or x=='identity mismatch']
+            oldest=max((now-r['end'] for r in held),default=0)
+            self.status['Settlement']=f'{len(pending)} expired markets | {len(held)} with open positions | oldest held {oldest:.0f}s | {len(errors)} retry errors'
+            if errors:self.status['Settlement last error']=errors[-1]
+            else:self.status.pop('Settlement last error',None)
+            await asyncio.sleep(8)
     def cached_flow(self,m,now):
         cache=getattr(self,'flow_cache',{})
         rows=self.market_trades[m['slug']]
@@ -688,7 +703,9 @@ class Engine:
         trades=self.active_ledger
         traded={t['slug'] for t in trades}; opened=[t for t in trades if t['outcome'] is None]; assets=self.cfg['assets']; durations=self.cfg['durations']
         cash=session['cash']; equity=cash
-        advanced=self.cfg.get('paper_policy')==policy.ADAPTIVE
+        forward_mode=self.cfg.get('paper_policy')==policy.FORWARD
+        advanced=self.cfg.get('paper_policy')==policy.ADAPTIVE or forward_mode
+        exposure_limit=self.cfg['forward_exposure_pct']/100 if forward_mode else MAX_EXPOSURE
         candidates=[]
         by_market=collections.defaultdict(list)
         for t in trades:by_market[t['slug']].append(t)
@@ -744,9 +761,10 @@ class Engine:
                     held=up if position['side']=='UP' else down
                     if held and held.sellable(now):
                         sale=simulate_sale(held.bids,position['qty'],m['fee']); cost=position['cost']+position['fee']
-                        peak=self.j.position_peak(position,sale['net']-cost) if sale['complete'] else 0
+                        peak=self.j.position_peak(position,sale['net']-cost) if sale['complete'] and json.loads(position['detail']).get('policy')!=policy.FORWARD else 0
                         signal,change=exit_momentum(sp,self.hist[m['slug']],position['side'],now)
                         reason=managed_exit(position,sale,cost,None,0,peak,signal,change,now,False,take_profit=self.cfg['take_profit']) if self.running or json.loads(position['detail']).get('entry_type')=='manual' else None
+                        if json.loads(position['detail']).get('policy')==policy.FORWARD: reason=None
                         view.setdefault('exit_checks',[]).append(decision.exit_check(position,sale,cost,None,peak,signal,change,reason))
                         if reason and held.sellable(time.time()) and m['end']>time.time() and self.j.sell(self.s,m['slug'],sale,now,reason+' (held bid)',self.context(m['asset'],now),position['trade_id']):
                             cash+=sale['net']; exposure-=cost; equity+=sale['net']-position['qty']*held.bid; opened.remove(position); sold_sides.add(position['side']); view['reason']=reason; view['action']='SELL'; self.log(f"PAPER SOLD {m['asset']} {position['side']} | P/L ${sale['net']-cost:.2f}")
@@ -771,18 +789,29 @@ class Engine:
                     self.j.record_prediction(self.s,m,p,base,mode,now); self.recorded_predictions.add(key)
             if m['fee'] is None: view['reason']='Fee schedule unknown'; self.pending.pop(m['slug'],None); continue
             sides=[(p-up.ask-fee_per_share(up.ask,m['fee']),'UP',p,up),(1-p-down.ask-fee_per_share(down.ask,m['fee']),'DOWN',1-p,down)]
-            if enabled and now-getattr(self,'research_ticks',{}).get(m['slug'],0)>=2:
+            research_due=enabled and now-getattr(self,'research_ticks',{}).get(m['slug'],0)>=2
+            if research_due:
                 if not hasattr(self,'research_ticks'): self.research_ticks={}
                 self.research_ticks[m['slug']]=now
                 research.step(self,m,sides,now,simulate_fill,simulate_sale,fee_per_share,exit_momentum,sp)
             view['choices']={side:{'prob':prob,'edge':edge,'roi':edge/(b.ask+fee_per_share(b.ask,m['fee']))} for edge,side,prob,b in sides}
             view['history']=list(self.hist[m['slug']])[-120:]
+            plans={}
+            if forward_mode or any(json.loads(t['detail']).get('policy')==policy.FORWARD for t in by_market[m['slug']] if t['outcome'] is None):
+                for _,direction,probability,book in sides:
+                    plans[direction]=forward.plan(probability,base if direction=='UP' else 1-base,book.bid,book.ask,m['fee'],left,m['minutes'],prepared[m['asset']],m.get('target'),direction)
+                view['forward_plans']=plans
+            if forward_mode and research_due:research.forward_step(self,m,sides,plans,now,simulate_sale)
             threshold=self.cfg['edge']/100
-            eligible=[x for x in sides if entry_guard(m,x[1],x[2],x[3],mode,opened,exposure,equity,now) is None and x[0]>0 and 1/(x[3].ask+fee_per_share(x[3].ask,m['fee']))-1>=max(.10,self.cfg.get('min_roi',10.)/100)]
+            eligible=[x for x in sides if entry_guard(m,x[1],x[2],x[3],mode,opened,exposure,equity,now,exposure_limit) is None and x[0]>0 and 1/(x[3].ask+fee_per_share(x[3].ask,m['fee']))-1>=max(.10,self.cfg.get('min_roi',10.)/100)]
             target_mode=self.cfg.get('paper_sizing',DEFAULT['paper_sizing'])=='Target allocation'
             standard_edge=self.cfg.get('paper_min_edge_pp',1.)/100
             qualified=[x for x in eligible if x[0]>=standard_edge]
             edge,side,prob,b=max((qualified or eligible or sides) if target_mode or advanced else (eligible or sides),key=(lambda x:(adaptive.conservative_probability(x[2],base if x[1]=='UP' else 1-base) or 0)-x[3].ask-fee_per_share(x[3].ask,m['fee'])) if advanced else (lambda x:x[0]) if target_mode else (lambda x:.75*x[2]+.25*x[0]))
+            if forward_mode:
+                _,side,prob,b=max(sides,key=lambda x:(plans.get(x[1]) or {}).get('edge',-1))
+                edge=(plans.get(side) or {}).get('edge',-1)
+                view['forward_plan']=plans.get(side)
             prior=by_market[m['slug']]
             if advanced:view['memory']=adaptive.market_memory(prior)
             closed=[t for t in prior if t['outcome']=='SOLD']
@@ -802,11 +831,14 @@ class Engine:
                 view['exit_value']=sale['net']; view['hold_value']=hold
                 trend=flow['pressure']*(1 if position['side']=='UP' else -1)
                 key=(self.s,position['trade_id']); gain=sale['net']-cost
-                if sale['complete']: self.profit_peaks[key]=self.j.position_peak(position,gain)
+                if sale['complete'] and json.loads(position['detail']).get('policy')!=policy.FORWARD: self.profit_peaks[key]=self.j.position_peak(position,gain)
                 peak=self.profit_peaks.get(key,0)
                 spot_signal,contract_change=exit_momentum(sp,self.hist[m['slug']],position['side'],now)
                 exit_reason=managed_exit(position,sale,cost,hp,trend,peak,spot_signal,contract_change,now,value_aware=self.cfg.get('paper_policy') in (policy.VALUE,policy.ADAPTIVE),take_profit=self.cfg['take_profit']) if self.running or json.loads(position['detail']).get('entry_type')=='manual' else None
-                if advanced and self.running and json.loads(position['detail']).get('entry_type')!='manual' and m.get('target') and sp and 0<=now-sp[-1][0]<=3:
+                if json.loads(position['detail']).get('policy')==policy.FORWARD:
+                    exit_reason,value_evidence=forward.exit_decision(position,sale,plans.get(position['side']),now) if self.running else (None,{'reason':'Paused'})
+                    view.setdefault('value_checks',[]).append(dict(value_evidence,trade_id=position['trade_id']))
+                elif advanced and self.running and json.loads(position['detail']).get('entry_type')!='manual' and m.get('target') and sp and 0<=now-sp[-1][0]<=3:
                     exit_reason,value_evidence=adaptive.exit_value(position,sale,cost,hp,base if position['side']=='UP' else 1-base,peak,spot_signal,contract_change,now,exit_reason)
                     view.setdefault('value_checks',[]).append(value_evidence)
                 elif advanced and self.running and json.loads(position['detail']).get('entry_type')!='manual':
@@ -817,39 +849,47 @@ class Engine:
                     check['reason']='Hold: estimated settlement value exceeds sale'
                 view.setdefault('exit_checks',[]).append(check)
                 view.update(exit_peak=peak,exit_reason=exit_reason,portfolio_exit_pnl=portfolio_pnl,exit_complete=sale['complete'])
-                if not exit_reason and (not advanced or sale['net']>=hp*position['qty']-.01*position['qty']) and self.running and sale['complete'] and gain>=.30*cost and spot_signal>.20 and contract_change>=0 and json.loads(position['detail']).get('entry_type')!='manual' and not json.loads(position['detail']).get('partial_taken'):
+                if json.loads(position['detail']).get('policy')!=policy.FORWARD and not exit_reason and (not advanced or sale['net']>=hp*position['qty']-.01*position['qty']) and self.running and sale['complete'] and gain>=.30*cost and spot_signal>.20 and contract_change>=0 and json.loads(position['detail']).get('entry_type')!='manual' and not json.loads(position['detail']).get('partial_taken'):
                     partial=simulate_sale(held.bids,position['qty']*.5,m['fee'])
                     if partial['complete'] and held.sellable(time.time()) and m['end']>time.time() and self.j.sell(self.s,m['slug'],partial,now,'Scale out: secure profit',self.context(m['asset'],now),position['trade_id']):
                         cash+=partial['net']; exposure-=cost*.5; equity+=partial['net']-position['qty']*.5*held.bid; position['qty']*=.5; position['cost']*=.5; position['fee']*=.5; sold_sides.add(position['side']); view['action']='PARTIAL_SELL'; view['reason']='Scale out: secure profit'; self.log(f"PARTIAL SOLD {m['asset']} {position['side']} | P/L ${partial['net']-cost*.5:.2f}"); continue
                 if exit_reason:
-                    if held.sellable(time.time()) and m['end']>time.time() and self.j.sell(self.s,m['slug'],sale,now,exit_reason,self.context(m['asset'],now),position['trade_id']):
+                    if held.sellable(time.time()) and m['end']>time.time() and self.j.sell(self.s,m['slug'],sale,now,exit_reason,dict(self.context(m['asset'],now),forward_exit=value_evidence) if json.loads(position['detail']).get('policy')==policy.FORWARD else self.context(m['asset'],now),position['trade_id']):
                         portfolio_pnl-=gain
                         cash+=sale['net']; equity+=sale['net']-position['qty']*held.bid; exposure-=cost; opened.remove(position); sold_sides.add(position['side']); view['reason']=exit_reason; view['action']='SELL'; self.log(f"PAPER SOLD {m['asset']} {position['side']} | P/L ${sale['net']-cost:.2f}"); continue
             if sold_sides: continue
             same=[t for t in opened if t['slug']==m['slug'] and t['side']==side]
             other=[t for t in opened if t['slug']==m['slug'] and t['side']!=side]
-            scale=self.cfg.get('paper_scale_in',False) and bool(same) and len(same)<3 and all(json.loads(t['detail']).get('entry_type')!='manual' for t in same) and now-max(t['at'] for t in same)>=30 and all(t['prob'] is not None and prob>=t['prob']+.04 for t in same)
+            scale=not forward_mode and self.cfg.get('paper_scale_in',False) and bool(same) and len(same)<3 and all(json.loads(t['detail']).get('entry_type')!='manual' for t in same) and now-max(t['at'] for t in same)>=30 and all(t['prob'] is not None and prob>=t['prob']+.04 for t in same)
             position=bool(same and not scale or other and not speculative)
             threshold=self.cfg['edge']/100
-            guard=entry_guard(m,side,prob,b,mode,opened,exposure,equity,now)
+            guard=entry_guard(m,side,prob,b,mode,opened,exposure,equity,now,exposure_limit)
             if left<=2: guard='Too close to expiration'
             if not m.get('target') or m['target']<=0: guard='Waiting for target price'
             elif not sp or not 0<=now-sp[-1][0]<=3: guard='Waiting for fresh spot price'
             elif scale and edge<max(.05,threshold): guard='Scale-in requires stronger independent edge'
             quoted_roi=1/(b.ask+fee_per_share(b.ask,m['fee']))-1
-            if not guard and quoted_roi<max(.10,self.cfg.get('min_roi',10.)/100): guard='Potential ROI below minimum'
+            if not forward_mode and not guard and quoted_roi<max(.10,self.cfg.get('min_roi',10.)/100): guard='Potential ROI below minimum'
+            if forward_mode and not plans.get(side): guard=guard or 'Waiting for forward scenario inputs'
             if not guard and edge<=0: guard='No positive modeled edge'
             if not guard and edge<standard_edge: guard=f'Net edge below {100*standard_edge:g} pp minimum'
-            if self.cfg.get('paper_policy') in (policy.VALUE,policy.ADAPTIVE) and full_closed and not scale:
+            if self.cfg.get('paper_policy') in (policy.VALUE,policy.ADAPTIVE,policy.FORWARD) and full_closed and not scale:
                 reentry_reason,reentry_edge=policy.reentry_gate(closed_detail,side,prob,b.ask+fee_per_share(b.ask,m['fee']),edge,now,m['minutes'])
                 standard_edge=max(standard_edge,reentry_edge)
                 if not guard and reentry_reason:guard=reentry_reason
-            reason=decision.entry_status(enabled,position,len(full_closed) if self.cfg.get('paper_policy') in (policy.VALUE,policy.ADAPTIVE) else len(closed),now-last_exit<15,not prior and now-m['start']<{5:15,15:30,60:60}[m['minutes']],edge,self.running,m['accept'],guard,cash)
+            reason=decision.entry_status(enabled,position,len(full_closed) if self.cfg.get('paper_policy') in (policy.VALUE,policy.ADAPTIVE,policy.FORWARD) else len(closed),now-last_exit<15,not prior and now-m['start']<{5:15,15:30,60:60}[m['minutes']],edge,self.running,m['accept'],guard,cash)
             if same and not self.cfg.get('paper_scale_in',False) and reason=='Holding position': reason='Holding position: scale-in disabled'
             view['reason']=reason; view['entry_type']='speculative' if speculative else 'scale-in' if scale else 're-entry' if closed else 'directional'; view['threshold']=max(.05,threshold) if scale else standard_edge; view['spread']=b.ask-b.bid; view['candidate_prob']=prob
             spec_exposure=sum(t['cost']+t['fee'] for t in opened if json.loads(t.get('detail','{}')).get('entry_type')=='speculative') if speculative else 0
             view['allocation']=paper_allocation(cash,equity,exposure,prob,b.ask+fee_per_share(b.ask,m['fee']),b.ask-b.bid,left,m['minutes'],scale,self.cfg,bool(speculative),spec_exposure,sum(t['cost']+t['fee'] for t in opened if t['asset']==m['asset']))
-            if advanced:
+            if forward_mode:
+                plan=plans.get(side)
+                view['allocation']=forward.allocation(cash,equity,exposure,sum(t['cost']+t['fee'] for t in opened if t['asset']==m['asset']),sum(t['cost']+t['fee'] for t in opened if t['side']==side),plan,self.cfg)
+                quality_prob=plan['continuation_value'] if plan else None
+                view['conservative_probability']=plan['settlement_probability'] if plan else None
+                view['opportunity_score']=max(0,edge)*max(0,1-(b.ask-b.bid)/.10)*(1-.25*plan['downside_at_horizon'] if plan else 0)
+                if b.ask-b.bid>.05 and reason=='Checking delayed fill':reason=view['reason']='Forward spread too wide'
+            elif advanced:
                 side_base=base if side=='UP' else 1-base
                 price=b.ask+fee_per_share(b.ask,m['fee'])
                 quality_prob=adaptive.conservative_probability(prob,side_base)
@@ -893,23 +933,26 @@ class Engine:
         for rank,(score,m,v,side,prob,conservative,b,up,down,maxprice,minimum_edge,scale,pending) in enumerate(sorted(candidates,key=lambda x:(-x[0],x[1]['slug'])),1):
             v['opportunity_rank']=rank
             commit_now=time.time()
-            if not self.running or not m['accept'] or m['end']-commit_now<=2 or not up.fresh(commit_now) or not down.fresh(commit_now):
+            if not self.running or not m['accept'] or m['end']-commit_now<=2 or not up.fresh(commit_now) or not down.fresh(commit_now) or (forward_mode and (not recent_spot[m['asset']] or not 0<=commit_now-recent_spot[m['asset']][-1][0]<=3)):
                 v['reason']='Ranked candidate expired';continue
-            guard=entry_guard(m,side,prob,b,v['mode'],opened,exposure,equity,commit_now)
+            guard=entry_guard(m,side,prob,b,v['mode'],opened,exposure,equity,commit_now,exposure_limit)
             if guard:v['reason']=guard;continue
             allocation=paper_allocation(cash,equity,exposure,conservative,b.ask+fee_per_share(b.ask,m['fee']),b.ask-b.bid,m['end']-commit_now,m['minutes'],scale,self.cfg,asset_exposure=sum(t['cost']+t['fee'] for t in opened if t['asset']==m['asset']))
-            allocation['quality_factor']=adaptive.size_factor(score,v.get('profile'))
-            allocation['budget']*=allocation['quality_factor']
+            if forward_mode:
+                allocation=forward.allocation(cash,equity,exposure,sum(t['cost']+t['fee'] for t in opened if t['asset']==m['asset']),sum(t['cost']+t['fee'] for t in opened if t['side']==side),v['forward_plan'],self.cfg)
+            else:
+                allocation['quality_factor']=adaptive.size_factor(score,v.get('profile'))
+                allocation['budget']*=allocation['quality_factor']
             v['allocation']=allocation
             fill=edge_fill(b.asks,allocation['budget'],m['fee'],maxprice,conservative,minimum_edge)
             v['fill_check']={'budget':allocation['budget'],'fill':fill,'max_price':maxprice,'minimum_shares':m['minsize']}
-            if fill['qty']<max(1,m['minsize']) or fill['total']<self.cfg['minimum']:
+            if fill['qty']<max(1,m['minsize']) or fill['total']+0.01<max(self.cfg['minimum'],allocation.get('minimum_meaningful',0)):
                 v['reason']='Ranked candidate insufficient executable size';continue
-            block=entry_profitability(fill,self.cfg)
+            block=entry_profitability(fill,self.cfg) if not forward_mode else None
             if block:v['reason']=block;continue
             actual_edge=conservative-fill['total']/fill['qty']
             if actual_edge+1e-12<minimum_edge:v['reason']='Ranked candidate net edge below minimum';continue
-            details={'entry_type':v['entry_type'],'strategy':STRATEGY,'policy':policy.ADAPTIVE,'allocation':allocation,'expected_edge':actual_edge,'prob_up':v['prob'],'baseline_up':v['baseline'],'conservative_probability':conservative,'fee_rate':m['fee'],'levels':fill['levels'],'budget':allocation['budget'],'rank':rank,'score':score,'memory':v.get('memory'),'delay_ms':(commit_now-pending['at'])*1000,'context':self.context(m['asset'],commit_now)}
+            details={'entry_type':v['entry_type'],'strategy':STRATEGY,'policy':self.cfg['paper_policy'],'forward_plan':v.get('forward_plan'),'allocation':allocation,'expected_edge':actual_edge,'prob_up':v['prob'],'baseline_up':v['baseline'],'conservative_probability':v.get('conservative_probability',conservative),'fee_rate':m['fee'],'levels':fill['levels'],'budget':allocation['budget'],'rank':rank,'score':score,'memory':v.get('memory'),'delay_ms':(commit_now-pending['at'])*1000,'context':self.context(m['asset'],commit_now)}
             details['decision']=decision.explain_market(dict(v,action='BUY',reason='Ranked candidate passed fill checks'),self.running)
             if not up.fresh(time.time()) or not down.fresh(time.time()) or m['end']-time.time()<=2:
                 v['reason']='Ranked candidate quote expired before commit';continue
@@ -923,6 +966,7 @@ class Engine:
             self.target_health.observe(v['slug'],'live' if v.get('target') else 'missing',now)
             v['target_health']=self.target_health.report(v['slug'],now)
         self.feed_health.prune({v['slug'] for v in self.views});self.target_health.prune({v['slug'] for v in self.views})
+        self.status['Forward utilization']=f'{exposure/equity*100:.1f}% deployed / {self.cfg["forward_exposure_pct"]:g}% maximum; meaningful minimum {self.cfg["forward_min_pct"]:g}%' if equity>0 and forward_mode else 'Inactive'
         self.status['Ranked opportunities']=f'{len(candidates)} confirmed candidates' if advanced else 'Baseline policy (not ranked)'
         self.status['Missing target time']=f"{sum(v['target_health']['degraded_s'] for v in self.views):.1f}s across current markets"
         self.status['Degraded feed time']=f"{sum(v['feed_health']['degraded_s'] for v in self.views):.1f}s across current markets (since observed)"
@@ -979,7 +1023,7 @@ class Engine:
                 self.snapshot_ticks[key]=now
                 if signals is None: signals=self.context(v['asset'],now)['signals']
                 f=flow_summary(self.market_trades[v['slug']],now,v['start'])
-                data={k:v.get(k) for k in ('remaining','spot','target','target_source','target_observed','prob','baseline','mode','side','edge','fee','display_prob','forecast_status','forecast_source','forecast_at','reason','action','entry_type','threshold','allocation','fill_check','memory','profile','opportunity_rank','opportunity_score','conservative_probability','value_checks','feed_health','target_health')}
+                data={k:v.get(k) for k in ('remaining','spot','target','target_source','target_observed','prob','baseline','mode','side','edge','fee','display_prob','forecast_status','forecast_source','forecast_at','reason','action','entry_type','threshold','allocation','fill_check','memory','profile','opportunity_rank','opportunity_score','conservative_probability','value_checks','feed_health','target_health','forward_plan','forward_plans')}
                 data.update(accept=v.get('accept',True),minsize=v.get('minsize',1),action=v.get('decision',{}).get('action',data.get('action'))); data['features']=v.get('features'); data['depth']={side:{'bids':sorted(b.bids.items(),reverse=True)[:depth_levels],'asks':sorted(b.asks.items())[:depth_levels]} for side,b in [('UP',up),('DOWN',down)] if b} if up and down and depth_levels else None
                 data.update(logging_profile=self.cfg.get('logging_profile','Balanced'),context={'signals':signals},strategy=STRATEGY,running=self.running,flow=f,books_fresh=bool(up and down and up.fresh(now) and down.fresh(now)))
                 for name,b in [('up',up),('down',down)]:

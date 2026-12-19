@@ -1,3 +1,12 @@
+# 5.4 — Forward Intelligence (experimental)
+
+- New paper-only forward value policy and scenario-based quote estimates; separate settlement and review-horizon continuation estimates.
+- Configurable meaningful minimum and portfolio cap; single allocation tier with cash, asset, direction, exposure and fill-depth limits.
+- Time-aware forward exits, no fixed ROI exit trigger for forward lots; old policies/manual positions preserved.
+- Forward dashboard, structured decision evidence, manual snapshots, two matched forward research wallets, offline quote-error evaluator.
+- Settlement retries prioritize unresolved positions, check market identity and expose errors; no new external target feed.
+- Preserved SQLite history and existing Windows workflows. No automatic model promotion, live trading, or validated profitability.
+
 # Changelog
 
 ## 5.3 — Adaptive Decision Engine
