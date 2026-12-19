@@ -28,7 +28,7 @@ def step(e,m,sides,now,fill_fn,sale_fn,fee_fn,exit_fn,spot):
                 if name=='Adaptive' or (name in shadow.POLICIES and shadow.POLICIES[name][1]):
                     from engine import managed_exit
                     position=dict(r,minutes=m['minutes'],detail=r['detail'] or '{}')
-                    reason=managed_exit(position,sale,r['cost'],p,0,peak,signal,change,now)
+                    reason=managed_exit(position,sale,r['cost'],p,0,peak,signal,change,now,value_aware=name=='Edge 1pp / value')
                 elif name!='Settlement' and name not in shadow.POLICIES:
                     if roi>=.60:reason='60% ROI'
                     elif name=='Control' and roi<=-.30:reason='30% loss'

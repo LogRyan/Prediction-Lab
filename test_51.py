@@ -55,10 +55,10 @@ class AdaptiveExecution(unittest.TestCase):
         p=.535; sides=[(p-.5-fee_per_share(.5,.05),'UP',p,u),(1-p-.51-fee_per_share(.51,.05),'DOWN',1-p,d)]
         for name in shadow.POLICIES:shadow.enter(e,self.m,sides,now,fee_per_share,[(now,100)],name)
         rows=e.j.rows('SELECT * FROM research_trades')
-        self.assertEqual({r['strategy'] for r in rows},{'Edge 1pp / hold','Edge 1pp / managed'})
+        self.assertEqual({r['strategy'] for r in rows},{'Edge 1pp / hold','Edge 1pp / managed','Edge 1pp / value'})
         self.assertAlmostEqual(rows[0]['cost'],rows[1]['cost'])
         for name in shadow.POLICIES:shadow.enter(e,self.m,sides,now,fee_per_share,[(now,100)],name)
-        self.assertEqual(len(e.j.rows('SELECT * FROM research_trades')),2)
+        self.assertEqual(len(e.j.rows('SELECT * FROM research_trades')),3)
         self.assertEqual(e.j.session()['cash'],1000);self.assertEqual(e.j.rows('SELECT * FROM trades'),[])
         e.j.settle(self.m['slug'],'UP')
         self.assertTrue(all(r['pnl']>0 for r in e.j.rows('SELECT * FROM research_trades')))

@@ -1,0 +1,21 @@
+Prediction Lab 5.2 — offline test report
+
+69 unittest cases passed (all previous 62 plus seven new tests).
+New coverage: value-aware exit baseline compatibility, re-entry cooldown/edge/
+signal/partial-lot handling, config migration, audit heartbeat and actual
+action handling, verified backup rotation, archive preview/apply/compaction,
+and archive failure rollback.
+Synthetic benchmark: 40 evaluate+publish loops; median 13.3 ms, p95 28.7 ms,
+max 83.0 ms on development environment (not a Windows/live-feed benchmark).
+Measured on supplied 5.1 trade detail payloads, compacting entry and exit
+context alone reduced compact JSON serialization by 59.3%. This is a
+payload-size estimate, not a measured SQLite disk saving or runtime result.
+No user data is included in the source distribution.
+
+Limitations: Native Windows UI and installer not exercised; network live
+feeds not exercised. No backtest of full stateful re-entry policy or
+validated profitability. The opt-in strategy does not change other exit
+rules, official target acquisition, or exposure limits. Archived telemetry
+is not read by the active journal/replay; keep the archives. Existing rows
+are never automatically pruned. Archive and compaction require explicit
+offline commands. Logging configurations are not trading frequency controls.

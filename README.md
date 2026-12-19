@@ -2,7 +2,7 @@
 
 **A desktop prediction-market research lab for paper trading and strategy experiments.**
 
-Prediction Lab streams public Polymarket order-book data and Coinbase spot-price proxies, estimates probabilities, simulates entries and exits against observed depth, and records decisions and outcomes in a local SQLite journal. Version **5.1** is the current research baseline.
+Prediction Lab streams public Polymarket order-book data and Coinbase spot-price proxies, estimates probabilities, simulates entries and exits against observed depth, and records decisions and outcomes in a local SQLite journal. Version **5.2** adds storage optimization and an opt-in value-aware policy; the 5.1 strategy remains the baseline.
 
 > **Paper trading only.** No real-money orders, wallet connections, deposits, exchange credentials, or signing. Experimental strategies are not validated as profitable.
 
@@ -45,6 +45,34 @@ Double-click **Install.cmd** to copy the source into your local application dire
 - Use **Backup database** in the application before making major changes. The installer also makes a SQLite backup on upgrade.
 - Local journals, CSV exports, environment files, credentials, logs, build artifacts and virtual environments are excluded by .gitignore. Do not attach private exports to public GitHub issues.
 
+## What's new in 5.2
+
+Select **Value aware (experimental)** under Paper strategy, then choose Start / Apply. Existing and new wallets default to the 5.1 baseline unless you explicitly select the experiment. The value-aware policy limits re-entries to two total completed purchases per market, requires a 30/60/120 second cooldown (5m/15m/1h), stronger net edge and a changed signal; its 91% profit exit compares executable net proceeds with estimated settlement value, allowing a one-cent-per-share uncertainty margin. Existing other exit rules, manual controls and hard exposure caps remain. These thresholds are unvalidated research parameters. The matched **Edge 1pp / value** shadow wallet isolates the exit comparison against the existing managed/hold policies; it uses one entry per market and does not test re-entry.
+
+### Logging profiles and storage
+
+| Profile | Routine decision heartbeat | Market snapshot interval (5m/15m/1h) | Depth per side |
+|---|---|---|---|
+| Balanced (default) | 60 sec | 30/60/120 sec | 10 levels |
+| Lightweight | 120 sec | 60/120/240 sec | None |
+| Research | 5 sec | 30/60/120 sec | 30 levels |
+
+Decision changes are recorded promptly (up to a 2-second debounce in compact profiles); actual buy/sell decisions bypass debounce. The synchronous ledger and lifecycle events are not sampled. Balanced and Lightweight omit duplicate related-market feature dumps, while the trade ledger retains the entry decision. BUY history contains compact metadata rather than a second full trade-detail copy even in Research mode. Reduced depth/cadence makes replay less complete, especially Lightweight (no depth-based replay). Live evaluation cadence is unchanged.
+
+**System health** lists journal, sidecar, backup and archive sizes. Traditional installs retain the two newest *managed* backups after a verified backup succeeds; legacy backups and manually named exports are never automatically removed. Existing databases are not automatically pruned, compacted or rewritten.
+
+To reclaim existing disk space, close every Prediction Lab window, ensure ample free space and retain a verified backup. Use PowerShell or Command Prompt in the source or installed app directory:
+
+```powershell
+.\Storage.cmd status
+.\Storage.cmd archive --days 7
+.\Storage.cmd backup
+.\Storage.cmd archive --days 7 --apply
+.\Storage.cmd compact --apply
+```
+
+The first archive command previews eligible rows. The second requires typing ARCHIVE; it compresses and verifies old SAMPLE and DECISION records **only for officially settled markets**, then deletes those rows in one transaction. No trades, BUY/SELL events, settlement events, equity, wallet records, or calibration predictions are removed. The archive is a gzip JSON-lines file beside the journal, with table/row metadata and original JSON payloads. Keep it for forensic research; archived samples are no longer included in normal history exports, opportunity review or replay. No automatic archive restore/import is implemented. Compaction is a separate explicit operation requiring COMPACT and free disk space of at least twice the current DB size. It may take time. Do not delete the live journal or WAL/SHM files. Old pre-5.2 backups can be moved to external storage manually after verifying the newest backup.
+
 ## Features
 
 - Live market views for BTC, ETH, SOL and XRP up/down markets.
@@ -74,13 +102,14 @@ If the environment already exists, use its Python executable directly. The offli
 | continuity.py | Official target-price provenance and cache |
 | research.py / shadow.py / learning.py | Strategy experiments and descriptive validation |
 | audit.py / performance.py / exports.py | Audit writer, analytics and safe export |
+| policy.py / telemetry.py / storage.py | Experimental policy, logging profiles and offline maintenance |
 | test_*.py | Offline regression and integration tests |
 
 ## Current status and known limitations
 
-- 62 offline regression tests passed for 5.1; see TEST-RESULTS-5.1.txt.
-- Native Windows GUI/installer and live-feed behavior were not verified during the 5.1 development run.
-- A no-trade report in 5.1 is under investigation. Missing official target data, stale quotes, missing fees, insufficient modeled edge and risk limits can block paper entries. Check the **Positions** decision column and **System health** before reporting an issue.
+- 69 offline regression tests passed for 5.2; see TEST-RESULTS-5.2.txt. The 5.1 test report is retained.
+- Native Windows GUI/installer and live-feed behavior were not verified during the 5.2 development run.
+- Session 17 demonstrated active paper execution but negative realized returns. The experimental policy is not yet validated. Missing official target data and stale quotes remain possible. Missing official target data, stale quotes, missing fees, insufficient modeled edge and risk limits can block paper entries. Check the **Positions** decision column and **System health** before reporting an issue.
 - Observed market depth is not exchange queue position or guaranteed fillability. Coinbase prices are a proxy rather than the official resolution oracle. Partial forecasts cannot be used for fills.
 - Research strategies do not automatically promote themselves into the main policy. This is an experimental research tool, not a proven profitable trading system.
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.2 — Adaptive Strategy & Performance Edition
+- Opt-in value-aware re-entry and high-confidence sale rules, with the 5.1 policy available as default baseline.
+- Matched value-aware shadow exit wallet; no automatic promotion.
+- Balanced, Lightweight and Research logging profiles, compact trade context and duplicate BUY detail reduction.
+- Storage size diagnostics, verified managed backup rotation, explicit offline compressed archival and compaction. No automatic deletion of existing history.
+- 69 offline regression tests; Windows and public live feeds not verified.
+
 ## 5.1 — Adaptive Execution & Learning Edition
 - Official target-price cache and per-market discovery retries; better display-only forecasting continuity.
 - Feed-triggered 50–100ms evaluation cadence, background analytics and responsive exports.

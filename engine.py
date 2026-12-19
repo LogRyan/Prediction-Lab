@@ -5,7 +5,7 @@ from pathlib import Path
 import websockets
 import research
 import intelligence
-import decision, audit, learning, performance, continuity
+import decision, audit, learning, performance, continuity, policy, telemetry, storage
 
 ASSETS = ('BTC','ETH','SOL','XRP')
 DURATIONS = {5:'5m',15:'15m',60:'1h'}
@@ -14,7 +14,7 @@ DATA='https://data-api.polymarket.com/v2/'
 CLOB_BOOK='https://clob.polymarket.com/book'
 MARKET_WS='wss://ws-subscriptions-clob.polymarket.com/ws/market'
 SPOT_WS='wss://ws-feed.exchange.coinbase.com'
-DEFAULT={'wallet':1000.,'risk':8.0,'drawdown':15.,'stop':False,'assets':list(ASSETS),'durations':list(DURATIONS),'edge':5.,'delay':1000,'minimum':2.0,'min_roi':10.,'min_profit':.50,'take_profit':20.,'paper_sizing':'Target allocation','paper_target_pct':2.0,'paper_min_edge_pp':1.0,'paper_reentry_ms':2000,'paper_scale_in':False}
+DEFAULT={'wallet':1000.,'risk':8.0,'drawdown':15.,'stop':False,'assets':list(ASSETS),'durations':list(DURATIONS),'edge':5.,'delay':1000,'minimum':2.0,'min_roi':10.,'min_profit':.50,'take_profit':20.,'paper_sizing':'Target allocation','paper_target_pct':2.0,'paper_min_edge_pp':1.0,'paper_reentry_ms':2000,'paper_scale_in':False,'paper_policy':policy.BASELINE,'logging_profile':'Balanced'}
 
 def stamp(s):
     try:
@@ -87,7 +87,7 @@ def simulate_fill(asks,budget,rate,max_price=0.99):
     return {'qty':qty,'cost':cost,'fee':fees,'total':cost+fees,'avg':cost/qty if qty else 0.,'levels':levels}
 
 # Conservative research strategy; no fitted parameters from the trade export.
-STRATEGY='5.1 / adaptive execution'
+STRATEGY='5.2 / adaptive execution'
 MIN_EDGE=.035
 MAX_EXPOSURE=.18
 MAX_POSITION=.08
@@ -135,6 +135,8 @@ def fixed_config(cfg):
         if math.isfinite(delay) and 500<=delay<=10000:config['paper_reentry_ms']=int(delay)
     except (ValueError,TypeError):pass
     if isinstance(cfg.get('paper_scale_in'),bool):config['paper_scale_in']=cfg['paper_scale_in']
+    if cfg.get('paper_policy') in policy.POLICIES:config['paper_policy']=cfg['paper_policy']
+    if cfg.get('logging_profile') in telemetry.PROFILES:config['logging_profile']=cfg['logging_profile']
     return config
 
 def sized_budget(cash,equity,exposure,prob,price,manual=False):
@@ -177,12 +179,12 @@ def edge_fill(asks,budget,rate,max_price,prob,minimum_edge):
     eligible={p:q for p,q in asks.items() if 0<p<=max_price and prob-(p+fee_per_share(p,rate))>=minimum_edge-1e-12}
     return simulate_fill(eligible,budget,rate,max_price)
 
-def managed_exit(position,sale,cost,prob,trend,peak,spot,change,now,full=True):
+def managed_exit(position,sale,cost,prob,trend,peak,spot,change,now,full=True,value_aware=False):
     if not sale['complete'] or cost<=0: return None
     gain=sale['net']-cost; roi=gain/cost
     if roi>=.60-1e-9: return 'Instant 60% net ROI exit'
     if json.loads(position['detail']).get('entry_type')=='manual': return None
-    if gain>0 and prob is not None and prob>=.91: return '91% probability profit exit'
+    if gain>0 and prob is not None and prob>=.91 and (not value_aware or policy.confidence_sale_allowed(sale,prob,position.get('qty',0))): return '91% probability profit exit'
     peak_roi=peak/cost
     giveback=.25 if peak_roi<.25 else .20 if peak_roi<.50 else .15 if peak_roi<=1 else .10
     if peak_roi>=.20 and gain<=peak*(1-giveback): return 'Trailing profit protection'
@@ -321,7 +323,7 @@ class Journal:
             if fill['total']>cash or fill['qty']<=0: return False
             detail=dict(detail,original_entry_cost=fill['total'])
             cursor=self.db.execute('INSERT INTO trades VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL,?)',(s,m['slug'],m['asset'],m['minutes'],m['end'],now,side,p,quote,fill['avg'],fill['qty'],fill['cost'],fill['fee'],json.dumps(detail)))
-            self.history(s,m,now,'BUY',{'trade_id':cursor.lastrowid,'side':side,'prob':p,'quote':quote,**fill,'detail':detail})
+            self.history(s,m,now,'BUY',{'trade_id':cursor.lastrowid,'side':side,'prob':p,'quote':quote,**fill,'detail':telemetry.event_detail(detail)})
             self.db.execute('UPDATE sessions SET cash=cash-? WHERE id=?',(fill['total'],s))
         self.revision+=1; return True
     def position_peak(self,t,gain):
@@ -449,7 +451,8 @@ class Engine:
             for side,token in m['tokens'].items():
                 b=self.books.get(token); d[side]={'bid':b.bid if b else None,'ask':b.ask if b else None,'age':now-b.ts if b else None}
             periods.append(d)
-        return {'signals':signals,'periods':periods}
+        result={'signals':signals,'periods':periods}
+        return result if self.cfg.get('logging_profile')=='Research' else telemetry.compact_context(result)
     def manual_buy(self,slug,side,amount):
         now=time.time(); m=next((m for m in self.markets.values() if m['slug']==slug),None)
         def blocked(reason): self.log('Manual buy blocked: '+reason)
@@ -758,6 +761,8 @@ class Engine:
             edge,side,prob,b=max((qualified or eligible or sides) if target_mode else (eligible or sides),key=(lambda x:x[0]) if target_mode else (lambda x:.75*x[2]+.25*x[0]))
             prior=[t for t in trades if t['slug']==m['slug']]
             closed=[t for t in prior if t['outcome']=='SOLD']
+            closed_detail=[(t,json.loads(t['detail'])) for t in closed]
+            full_closed=[t for t,d in closed_detail if not d.get('partial')]
             last_exit=max((json.loads(t['detail']).get('exit',{}).get('at',0) for t in closed),default=0)
             speculative=speculative_candidate(m,sides,sp,now)
             if speculative:
@@ -775,8 +780,11 @@ class Engine:
                 if sale['complete']: self.profit_peaks[key]=self.j.position_peak(position,gain)
                 peak=self.profit_peaks.get(key,0)
                 spot_signal,contract_change=exit_momentum(sp,self.hist[m['slug']],position['side'],now)
-                exit_reason=managed_exit(position,sale,cost,hp,trend,peak,spot_signal,contract_change,now) if self.running or json.loads(position['detail']).get('entry_type')=='manual' else None
-                view.setdefault('exit_checks',[]).append(decision.exit_check(position,sale,cost,hp,peak,spot_signal,contract_change,exit_reason))
+                exit_reason=managed_exit(position,sale,cost,hp,trend,peak,spot_signal,contract_change,now,value_aware=self.cfg.get('paper_policy')==policy.VALUE) if self.running or json.loads(position['detail']).get('entry_type')=='manual' else None
+                check=decision.exit_check(position,sale,cost,hp,peak,spot_signal,contract_change,exit_reason)
+                if not exit_reason and self.cfg.get('paper_policy')==policy.VALUE and sale['complete'] and gain>0 and hp>=.91 and not policy.confidence_sale_allowed(sale,hp,position['qty']):
+                    check['reason']='Hold: estimated settlement value exceeds sale'
+                view.setdefault('exit_checks',[]).append(check)
                 view.update(exit_peak=peak,exit_reason=exit_reason,portfolio_exit_pnl=portfolio_pnl,exit_complete=sale['complete'])
                 if not exit_reason and self.running and sale['complete'] and gain>=.30*cost and spot_signal>.20 and contract_change>=0 and json.loads(position['detail']).get('entry_type')!='manual' and not json.loads(position['detail']).get('partial_taken'):
                     partial=simulate_sale(held.bids,position['qty']*.5,m['fee'])
@@ -801,7 +809,11 @@ class Engine:
             if not guard and quoted_roi<max(.10,self.cfg.get('min_roi',10.)/100): guard='Potential ROI below minimum'
             if not guard and edge<=0: guard='No positive modeled edge'
             if target_mode and not guard and edge<standard_edge: guard=f'Net edge below {100*standard_edge:g} pp minimum'
-            reason=decision.entry_status(enabled,position,len(closed),now-last_exit<15,not prior and now-m['start']<{5:15,15:30,60:60}[m['minutes']],edge,self.running,m['accept'],guard,cash)
+            if self.cfg.get('paper_policy')==policy.VALUE and full_closed and not scale:
+                reentry_reason,reentry_edge=policy.reentry_gate(closed_detail,side,prob,b.ask+fee_per_share(b.ask,m['fee']),edge,now,m['minutes'])
+                standard_edge=max(standard_edge,reentry_edge)
+                if not guard and reentry_reason:guard=reentry_reason
+            reason=decision.entry_status(enabled,position,len(full_closed) if self.cfg.get('paper_policy')==policy.VALUE else len(closed),now-last_exit<15,not prior and now-m['start']<{5:15,15:30,60:60}[m['minutes']],edge,self.running,m['accept'],guard,cash)
             if same and not self.cfg.get('paper_scale_in',False) and reason=='Holding position': reason='Holding position: scale-in disabled'
             view['reason']=reason; view['entry_type']='speculative' if speculative else 'scale-in' if scale else 're-entry' if closed else 'directional'; view['threshold']=max(.05,threshold) if scale else standard_edge; view['spread']=b.ask-b.bid; view['candidate_prob']=prob
             spec_exposure=sum(t['cost']+t['fee'] for t in opened if json.loads(t.get('detail','{}')).get('entry_type')=='speculative') if speculative else 0
@@ -828,7 +840,7 @@ class Engine:
             if block or actual_edge+1e-12<(max(.05,threshold) if scale else standard_edge): view['reason']=block or 'No positive modeled edge after fill'; continue
             # Log executable settlement upside, not a guaranteed return.
             details={'entry_type':'speculative' if speculative else 'scale-in' if scale else 're-entry' if closed else 'directional','strategy':STRATEGY,'model':mode,'baseline_up':base,'prob_up':p,'spot_proxy':view['spot'],'price_to_beat':m['target'],'book_age_s':view['age'],'delay_ms':(now-pending['at'])*1000,'levels':fill['levels'],'expected_edge':actual_edge,'fee_rate':m['fee'],'market_flow':flow,'forced_entry':False,'potential_roi':fill['qty']/fill['total']-1,'potential_profit':fill['qty']-fill['total'],'decision_quote':pending['quote'],'decision_prob':pending['prob'],'budget':budget,'allocation':view['allocation'],'risk_cap_pct':self.cfg['risk']}
-            details['context']=self.context(m['asset'],now); details['decision']=decision.explain_market(dict(view,action='BUY',reason='Passed delayed fill checks'),self.running)
+            details['policy']=self.cfg.get('paper_policy',policy.BASELINE); details['context']=self.context(m['asset'],now); details['decision']=decision.explain_market(dict(view,action='BUY',reason='Passed delayed fill checks'),self.running)
             if not up.fresh(time.time()) or not down.fresh(time.time()) or m['end']-time.time()<=2:
                 view['reason']='Quote expired before commit'; continue
             if self.j.enter(self.s,m,side,prob,b.ask,fill,time.time(),details,allow_repeat=True,allow_multiple=True):
@@ -845,8 +857,10 @@ class Engine:
         now=time.time()
         if not hasattr(self,'decision_ticks'): self.decision_ticks={}
         current={}
+        heartbeat,_,_=telemetry.profile(self.cfg)
         for v in self.views:
             explanation=decision.explain_market(v,self.running)
+            explanation['policy']=self.cfg.get('paper_policy',policy.BASELINE)
             v['decision']=explanation
             key=(self.s,v['slug'])
             reason_key=explanation['reason']
@@ -854,12 +868,17 @@ class Engine:
             signature=(explanation['action'],reason_key,explanation['side'],explanation.get('forecast_status'),explanation.get('forecast_source'),
                        tuple((x['trade_id'],x['reason']) for x in explanation['exit_checks']))
             old,at=self.decision_ticks.get(key,(None,0))
-            if signature!=old or now-at>=5 or explanation['action'] in ('BUY','SELL','PARTIAL_SELL'):
-                if self.audit.submit(self.s,'DECISION',v['slug'],now,explanation):
+            if (signature!=old and (heartbeat==5 or now-at>=2 or old is None)) or now-at>=heartbeat or explanation['action'] in ('BUY','SELL','PARTIAL_SELL'):
+                payload=explanation if heartbeat==5 or explanation['action'] in ('BUY','SELL','PARTIAL_SELL') else telemetry.compact_decision(explanation)
+                if self.audit.submit(self.s,'DECISION',v['slug'],now,payload):
                     old,at=signature,now
             current[key]=(old,at)
         self.decision_ticks=current
         self.status['Decision audit']=self.audit.status()
+        if now-getattr(self,'storage_status_at',0)>=30:
+            self.storage_status_at=now
+            try:self.status['Storage']=storage.summary(self.path)+' | '+self.cfg.get('logging_profile','Balanced')
+            except OSError as exc:self.status['Storage']=str(exc)
 
     def log_history(self,now,trades):
         if not hasattr(self,'history_tick'): self.history_tick={}
@@ -869,18 +888,19 @@ class Engine:
         active={v['slug'] for v in self.views}
         self.snapshot_ticks={k:t for k,t in self.snapshot_ticks.items() if k[0]==self.s and k[1] in active}
         signals=None
+        _,intervals,depth_levels=telemetry.profile(self.cfg)
         with self.j.db:
             for v in self.views:
                 if v['asset'] not in self.cfg['assets'] or v['minutes'] not in self.cfg['durations']: continue
                 up=self.books.get(v['tokens']['UP']); down=self.books.get(v['tokens']['DOWN'])
-                key=(self.s,v['slug']); interval=30 if v['minutes']==5 else 60 if v['minutes']==15 else 120
+                key=(self.s,v['slug']); interval=intervals[{5:0,15:1,60:2}[v['minutes']]]
                 if now-self.snapshot_ticks.get(key,float('-inf'))<interval: continue
                 self.snapshot_ticks[key]=now
                 if signals is None: signals=self.context(v['asset'],now)['signals']
                 f=flow_summary(self.market_trades[v['slug']],now,v['start'])
                 data={k:v.get(k) for k in ('remaining','spot','target','target_source','target_observed','prob','baseline','mode','side','edge','fee','display_prob','forecast_status','forecast_source','forecast_at','reason','action','entry_type','threshold','allocation','fill_check')}
-                data.update(accept=v.get('accept',True),minsize=v.get('minsize',1),action=v.get('decision',{}).get('action',data.get('action'))); data['features']=v.get('features'); data['depth']={side:{'bids':sorted(b.bids.items(),reverse=True)[:30],'asks':sorted(b.asks.items())[:30]} for side,b in [('UP',up),('DOWN',down)] if b} if up and down else None
-                data.update(context={'signals':signals},strategy=STRATEGY,running=self.running,flow=f,books_fresh=bool(up and down and up.fresh(now) and down.fresh(now)))
+                data.update(accept=v.get('accept',True),minsize=v.get('minsize',1),action=v.get('decision',{}).get('action',data.get('action'))); data['features']=v.get('features'); data['depth']={side:{'bids':sorted(b.bids.items(),reverse=True)[:depth_levels],'asks':sorted(b.asks.items())[:depth_levels]} for side,b in [('UP',up),('DOWN',down)] if b} if up and down and depth_levels else None
+                data.update(logging_profile=self.cfg.get('logging_profile','Balanced'),context={'signals':signals},strategy=STRATEGY,running=self.running,flow=f,books_fresh=bool(up and down and up.fresh(now) and down.fresh(now)))
                 for name,b in [('up',up),('down',down)]:
                     data.update({name+'_bid':b.bid if b else None,name+'_ask':b.ask if b else None,name+'_age':now-b.ts if b else None,name+'_fresh':bool(b and b.fresh(now))})
                 self.j.history(self.s,v,now,'SAMPLE',data)
