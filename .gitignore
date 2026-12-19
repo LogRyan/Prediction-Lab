@@ -30,3 +30,7 @@ dist/
 *.zip
 upload/
 deliverables/
+
+# Compressed local telemetry archives
+*.jsonl.gz
+*.part

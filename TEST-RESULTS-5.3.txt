@@ -1,0 +1,24 @@
+Prediction Lab 5.3 — offline test report
+
+78 unittest cases passed (69 previous + 9 new 5.3 tests).
+New tests cover configuration persistence and bounded risk, market memory and
+value comparison, ranking and ranking order at actual ledger commit,
+profile shrinkage and chronological diagnostics, metadata retry/feed time,
+active-ledger revision invalidation, deterministic chronological replay,
+missing/stale/future quote handling, and no payout before recorded settlement.
+The 5.1 shadow wallet regression now expects the additional matched policies.
+
+Synthetic paired 40-loop evaluate+publish benchmark, same development environment:
+5.2 median 17.3 ms, p95 33.8 ms, max 37.4 ms.
+5.3 median 13.4 ms, p95 24.6 ms, max 26.7 ms.
+Timing fluctuates with host load; not a live/Windows measurement.
+A private supplied CSV was replayed locally, with usable and skipped samples.
+That coarse replay is not live-strategy parity; no profitability claim.
+No private journals, CSVs, or specific private performance results are included.
+
+Limitations: Native Windows GUI/installer and live public feeds not tested.
+No alternative official target feed implemented; retry/monitor improvements only.
+Replay uses recorded probabilities and simplified snapshot-level execution,
+not continuous live tick behavior or automatic profile sizing. Experimental
+thresholds and profile risk haircuts are unvalidated, no automatic promotion.
+No automatic old-telemetry removal or new archive import. No real-money code.

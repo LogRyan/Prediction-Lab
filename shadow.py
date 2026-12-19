@@ -2,7 +2,7 @@
 All threshold variants use the same target sizing and settlement policy.
 """
 POLICIES={'Edge 1pp / hold':(.01,False),'Edge 3pp / hold':(.03,False),
-          'Edge 5pp / hold':(.05,False),'Edge 1pp / managed':(.01,True),'Edge 1pp / value':(.01,True)}
+          'Edge 5pp / hold':(.05,False),'Edge 1pp / managed':(.01,True),'Edge 1pp / value':(.01,True),'Edge 1pp / adaptive value':(.01,True)}
 
 def enter(e,m,sides,now,fee_fn,spot,name):
     from engine import edge_fill,entry_profitability,DEFAULT
@@ -24,5 +24,5 @@ def enter(e,m,sides,now,fee_fn,spot,name):
     if fill['qty']<max(1,m['minsize']) or fill['total']<DEFAULT['minimum'] or entry_profitability(fill,DEFAULT):return
     e.j.db.execute('INSERT OR IGNORE INTO research_trades(session,strategy,slug,side,at,end,qty,cost,detail) VALUES(?,?,?,?,?,?,?,?,?)',
                    (e.s,name,m['slug'],side,now,m['end'],fill['qty'],fill['total'],json.dumps(
-                       {'prob':p,'quote':b.ask,'version':'5.2','edge_threshold':threshold,
+                       {'prob':p,'quote':b.ask,'version':'5.3','edge_threshold':threshold,
                         'expected_edge':p-fill['total']/fill['qty'],'fill':fill,'entry_type':'shadow'})))

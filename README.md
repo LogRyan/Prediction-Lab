@@ -2,7 +2,7 @@
 
 **A desktop prediction-market research lab for paper trading and strategy experiments.**
 
-Prediction Lab streams public Polymarket order-book data and Coinbase spot-price proxies, estimates probabilities, simulates entries and exits against observed depth, and records decisions and outcomes in a local SQLite journal. Version **5.2** adds storage optimization and an opt-in value-aware policy; the 5.1 strategy remains the baseline.
+Prediction Lab streams public Polymarket order-book data and Coinbase spot-price proxies, estimates probabilities, simulates entries and exits against observed depth, and records decisions and outcomes in a local SQLite journal. Version **5.3** adds an opt-in ranked adaptive decision engine, replay, configuration fixes and diagnostic market profiles. Existing wallets retain their selected policy.
 
 > **Paper trading only.** No real-money orders, wallet connections, deposits, exchange credentials, or signing. Experimental strategies are not validated as profitable.
 
@@ -20,7 +20,7 @@ cd Prediction-Lab
 
 Or download the repository using **Code → Download ZIP**, extract it, and double-click **Run.cmd**.
 
-Run.cmd creates a local virtual environment on first launch, installs the pinned dependency, and opens the application. Subsequent launches reuse that environment unless requirements change. The engine starts paused. Select a paper session, check **System health**, then select **Start / Apply** when ready.
+Run.cmd creates a local virtual environment on first launch, installs the pinned dependency, and opens the application. Subsequent launches reuse that environment unless requirements change. The engine starts paused. Select a paper session, check **Health**, then select **Start / Apply** when ready.
 
 ### Update and launch
 
@@ -45,6 +45,30 @@ Double-click **Install.cmd** to copy the source into your local application dire
 - Use **Backup database** in the application before making major changes. The installer also makes a SQLite backup on upgrade.
 - Local journals, CSV exports, environment files, credentials, logs, build artifacts and virtual environments are excluded by .gitignore. Do not attach private exports to public GitHub issues.
 
+## What's new in 5.3 — Adaptive Decision Engine
+
+Select **Adaptive decision (experimental)**, then **Start / Apply**. The prior 5.1 baseline and 5.2 value-aware policies remain selectable. Settings now preserve valid user values (including drawdown stop, entry delay, risk, minimum trade size/profit/ROI and trailing activation). The automated risk cap remains at most 8% of cash per purchase, 18% portfolio exposure and 8% asset exposure; explicit manual overrides remain cash/depth constrained. Legacy sizing does not use the target cash percentage; Target allocation uses it, Adaptive risk caps the legacy calculation by it.
+
+The adaptive policy ranks confirmed candidates using a conservative blend of model and market midpoint, fee-aware edge, spread, executable near-touch depth, remaining time and asset exposure. It commits in rank order, recomputes risk/cash/depth, rechecks freshness, and uses the same fee-aware ledger. It does not guarantee fills. Market memory is reconstructed from durable lots, including past exits, purchase count, last signal/price and realized market P/L. Re-entry rules from 5.2 are retained, and speculative entries are disabled in the adaptive mode.
+
+Full-data adaptive exits compare executable net sale proceeds with conservative estimated hold value, explicit margins and an adverse deep-loss protection. When the official target or fresh spot is absent, the adaptive mode falls back to held-bid protection, not an invented full prediction. Explicit manual controls are retained. The new matched shadow wallet tests the adaptive value exit with the existing one-entry threshold experiments.
+
+The **Adaptive** tab displays confirmed ranks, score, conservative probability, budget, memory, feed age and 12 asset/duration forecast profiles. Profiles use one resolved forecast per market, chronological fit/holdout with an embargo, and a shared prior. Candidate weights are diagnostic, never automatically promoted. With at least 40 fit and 20 holdout samples, a profile whose current model underperforms the market Brier score by more than .005 applies a 25% sizing haircut in adaptive mode, never an increase. Other sizing quality factors are predeclared and unvalidated. The **Risk** tab exposes settings that were previously hidden. Dashboard styling and tab labels were refreshed, not replaced with a new GUI framework.
+
+Metadata retry timing now prioritizes the beginning of a market and backs off on failures. Health tracks elapsed degraded forecast and missing official target time for current markets, preserves verified target identity and uses the existing WebSocket/REST recovery. No new or guessed official target feed is introduced. Forecast provenance and fresh-book execution gates remain independent.
+
+### Chronological replay
+
+The Strategies replay button compares all three paper policies against recorded snapshot probabilities, fee-aware depth, delayed entry observations, partial sales, capital and exposure caps, and recorded settlement events. Each replay uses an isolated in-memory ledger and does not change the user's database. For a previously exported history CSV:
+
+```powershell
+.\.venv\Scripts\python.exe replay53.py "path-to-history.csv" 17 10000
+```
+
+The same command accepts a SQLite journal. Arguments are session ID and starting balance. Replay skips missing/stale quotes, cannot reconstruct ticks between snapshots, does not simulate full live execution, and does not use future outcomes before settlement. It uses common Legacy adaptive sizing, no manual trades/scale-ins/speculative entries, no historical profile haircut, and simplified snapshot momentum and confirmation. Sampled equity marks can be stale; do not use replay to certify returns or maximum drawdown. Research logging is preferable for replay; Lightweight records no depth.
+
+Performance: active-ledger reads are cached until session, revision, rollover or a one-second safety refresh; compact contexts avoid constructing redundant related-market structured decisions. New diagnostics remain on bounded telemetry. Storage maintenance described below is unchanged.
+
 ## What's new in 5.2
 
 Select **Value aware (experimental)** under Paper strategy, then choose Start / Apply. Existing and new wallets default to the 5.1 baseline unless you explicitly select the experiment. The value-aware policy limits re-entries to two total completed purchases per market, requires a 30/60/120 second cooldown (5m/15m/1h), stronger net edge and a changed signal; its 91% profit exit compares executable net proceeds with estimated settlement value, allowing a one-cent-per-share uncertainty margin. Existing other exit rules, manual controls and hard exposure caps remain. These thresholds are unvalidated research parameters. The matched **Edge 1pp / value** shadow wallet isolates the exit comparison against the existing managed/hold policies; it uses one entry per market and does not test re-entry.
@@ -59,7 +83,7 @@ Select **Value aware (experimental)** under Paper strategy, then choose Start / 
 
 Decision changes are recorded promptly (up to a 2-second debounce in compact profiles); actual buy/sell decisions bypass debounce. The synchronous ledger and lifecycle events are not sampled. Balanced and Lightweight omit duplicate related-market feature dumps, while the trade ledger retains the entry decision. BUY history contains compact metadata rather than a second full trade-detail copy even in Research mode. Reduced depth/cadence makes replay less complete, especially Lightweight (no depth-based replay). Live evaluation cadence is unchanged.
 
-**System health** lists journal, sidecar, backup and archive sizes. Traditional installs retain the two newest *managed* backups after a verified backup succeeds; legacy backups and manually named exports are never automatically removed. Existing databases are not automatically pruned, compacted or rewritten.
+**Health** lists journal, sidecar, backup and archive sizes. Traditional installs retain the two newest *managed* backups after a verified backup succeeds; legacy backups and manually named exports are never automatically removed. Existing databases are not automatically pruned, compacted or rewritten.
 
 To reclaim existing disk space, close every Prediction Lab window, ensure ample free space and retain a verified backup. Use PowerShell or Command Prompt in the source or installed app directory:
 
@@ -102,14 +126,16 @@ If the environment already exists, use its Python executable directly. The offli
 | continuity.py | Official target-price provenance and cache |
 | research.py / shadow.py / learning.py | Strategy experiments and descriptive validation |
 | audit.py / performance.py / exports.py | Audit writer, analytics and safe export |
-| policy.py / telemetry.py / storage.py | Experimental policy, logging profiles and offline maintenance |
+| policy.py / adaptive.py | Experimental decision policy, market memory, value comparison and ranking |
+| telemetry.py / storage.py | Logging profiles and offline maintenance |
+| replay53.py | Isolated chronological snapshot replay (SQLite or CSV) |
 | test_*.py | Offline regression and integration tests |
 
 ## Current status and known limitations
 
-- 69 offline regression tests passed for 5.2; see TEST-RESULTS-5.2.txt. The 5.1 test report is retained.
-- Native Windows GUI/installer and live-feed behavior were not verified during the 5.2 development run.
-- Session 17 demonstrated active paper execution but negative realized returns. The experimental policy is not yet validated. Missing official target data and stale quotes remain possible. Missing official target data, stale quotes, missing fees, insufficient modeled edge and risk limits can block paper entries. Check the **Positions** decision column and **System health** before reporting an issue.
+- 78 offline regression tests passed for 5.3; see TEST-RESULTS-5.3.txt. Previous test reports are retained.
+- Native Windows GUI/installer and live-feed behavior were not verified during the 5.3 development run.
+- Session 17 demonstrated active paper execution but negative realized returns. The experimental policy is not yet validated. Missing official target data and stale quotes remain possible. Missing official target data, stale quotes, missing fees, insufficient modeled edge and risk limits can block paper entries. Check the **Positions** decision column and **Health** before reporting an issue.
 - Observed market depth is not exchange queue position or guaranteed fillability. Coinbase prices are a proxy rather than the official resolution oracle. Partial forecasts cannot be used for fills.
 - Research strategies do not automatically promote themselves into the main policy. This is an experimental research tool, not a proven profitable trading system.
 

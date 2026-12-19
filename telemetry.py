@@ -12,7 +12,7 @@ def compact_decision(d):
     keys=('action','reason','running','side','prob_up','display_prob_up','forecast_status',
           'forecast_source','forecast_at','baseline_up','candidate_probability','edge_per_share',
           'spread','book_age_s','remaining_s','target','target_source','entry_type','threshold',
-          'spot_proxy','up_ask','down_ask','fee_rate','choices','allocation','exit_checks','policy')
+          'spot_proxy','up_ask','down_ask','fee_rate','choices','allocation','exit_checks','policy','memory','value_checks','opportunity_rank','opportunity_score','conservative_probability','feed_health','target_health','profile')
     return {k:d[k] for k in keys if k in d}
 
 def compact_context(context):

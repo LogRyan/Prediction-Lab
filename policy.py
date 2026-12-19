@@ -1,7 +1,8 @@
 """Opt-in paper policy experiments. No real-world execution or fitted parameters."""
 BASELINE='5.1 baseline'
 VALUE='Value aware (experimental)'
-POLICIES=(BASELINE,VALUE)
+ADAPTIVE='Adaptive decision (experimental)'
+POLICIES=(BASELINE,VALUE,ADAPTIVE)
 
 def reentry_gate(closed,side,prob,price,edge,now,minutes):
     """Separate purchases from split lots; insist on a materially changed signal."""

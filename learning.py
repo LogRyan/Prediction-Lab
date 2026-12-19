@@ -121,3 +121,22 @@ def usage(db,session):
     purchases.sort()
     n=len(purchases)
     return dict(buys=n,turnover=sum(purchases),median=(purchases[(n-1)//2]+purchases[n//2])/2 if n else None)
+
+def market_profiles(rows):
+    """Separate 12 market profiles, with chronological embargo and pooled prior.
+    Candidate weights remain diagnostic and never auto-promote.
+    """
+    rows=unique_forecasts(rows); result=[]
+    for asset in ('BTC','ETH','SOL','XRP'):
+        for minutes in (5,15,60):
+            group=[r for r in rows if r.get('asset')==asset and r['minutes']==minutes]
+            split=int(len(group)*.7); test=group[split:]
+            train=[r for r in group[:split] if test and r['end']<test[0]['at']]
+            r={'asset':asset,'minutes':minutes,'n':len(group),'fit':len(train),'holdout':len(test),'candidate':None,'market':None,'model':None,'weight':None,'status':'Shared baseline / collecting'}
+            if len(train)>=40 and len(test)>=20:
+                # Shared prior toward the unchanged model, rather than fitting tiny groups.
+                weight=min((0.,.25,.5,.75,1.),key=lambda w:score(train,w)+.005*(1-w)**2)
+                c=score(test,weight);m=score(test,0);b=score(test,1)
+                r.update(candidate=c,market=m,model=b,weight=weight,status='Shadow candidate only' if c<min(m,b)-.001 else 'No validated improvement')
+            result.append(r)
+    return result

@@ -1,5 +1,5 @@
 """Independent persistent paper wallets, sharing the live market feed."""
-import json, shadow
+import json, shadow, adaptive
 NAMES=('Control','Patient','Aggressive','Reversal','Adaptive','Settlement')+tuple(shadow.POLICIES)
 SCHEMA='''CREATE TABLE IF NOT EXISTS research_trades(id INTEGER PRIMARY KEY,session INTEGER,strategy TEXT,slug TEXT,side TEXT,at REAL,end REAL,qty REAL,cost REAL,exit_at REAL,pnl REAL,reason TEXT,peak REAL DEFAULT 0,post_peak REAL,settlement REAL,detail TEXT); CREATE INDEX IF NOT EXISTS research_active ON research_trades(session,slug) WHERE pnl IS NULL; CREATE INDEX IF NOT EXISTS research_group ON research_trades(session,strategy); CREATE UNIQUE INDEX IF NOT EXISTS research_once ON research_trades(session,strategy,slug);'''
 def phase_exit(roi,left,duration,spot,change,prob):
@@ -28,7 +28,11 @@ def step(e,m,sides,now,fill_fn,sale_fn,fee_fn,exit_fn,spot):
                 if name=='Adaptive' or (name in shadow.POLICIES and shadow.POLICIES[name][1]):
                     from engine import managed_exit
                     position=dict(r,minutes=m['minutes'],detail=r['detail'] or '{}')
-                    reason=managed_exit(position,sale,r['cost'],p,0,peak,signal,change,now,value_aware=name=='Edge 1pp / value')
+                    reason=managed_exit(position,sale,r['cost'],p,0,peak,signal,change,now,value_aware=name in ('Edge 1pp / value','Edge 1pp / adaptive value'))
+                    if name=='Edge 1pp / adaptive value' and m.get('target') and spot and 0<=now-spot[-1][0]<=3:
+                        up=next(x[3] for x in sides if x[1]=='UP'); down=next(x[3] for x in sides if x[1]=='DOWN')
+                        base=((up.bid+up.ask)/2+1-(down.bid+down.ask)/2)/2
+                        reason,_=adaptive.exit_value(position,sale,r['cost'],p,base if r['side']=='UP' else 1-base,peak,signal,change,now,reason)
                 elif name!='Settlement' and name not in shadow.POLICIES:
                     if roi>=.60:reason='60% ROI'
                     elif name=='Control' and roi<=-.30:reason='30% loss'

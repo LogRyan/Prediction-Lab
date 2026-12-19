@@ -107,7 +107,7 @@ def explain_market(view, running):
         'flow':view.get('flow'),
         'allocation':view.get('allocation'),
         'fill_check':view.get('fill_check'),
-        'exit_checks':view.get('exit_checks',[]),
+        'exit_checks':view.get('exit_checks',[]), 'value_checks':view.get('value_checks',[]), 'memory':view.get('memory'), 'opportunity_rank':view.get('opportunity_rank'), 'opportunity_score':view.get('opportunity_score'), 'conservative_probability':view.get('conservative_probability'), 'feed_health':view.get('feed_health'), 'target_health':view.get('target_health'), 'profile':view.get('profile'),
     }
 
 def exit_check(position, sale, cost, prob, peak, signal, change, reason):

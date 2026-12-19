@@ -1,5 +1,14 @@
 # Changelog
 
+## 5.3 — Adaptive Decision Engine
+- Opt-in adaptive value exits, conservative ranked entry, market memory and bounded quality/profile sizing; prior policies preserved.
+- Fixed normalization of risk, drawdown, execution delay and other configuration values; exposed risk controls.
+- Bounded early metadata retries and per-market degraded feed/target duration diagnostics.
+- Twelve diagnostic asset/duration validation profiles and an isolated matched adaptive value shadow wallet.
+- Chronological snapshot replay of three policies from SQLite or history CSV, using isolated ledgers and observed settlements.
+- New Adaptive and Risk tabs, refreshed theme, active-ledger cache and compact context construction.
+- 78 offline tests. No native Windows, live connectivity or profitability validation.
+
 ## 5.2 — Adaptive Strategy & Performance Edition
 - Opt-in value-aware re-entry and high-confidence sale rules, with the 5.1 policy available as default baseline.
 - Matched value-aware shadow exit wallet; no automatic promotion.
