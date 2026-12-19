@@ -5,7 +5,7 @@ from pathlib import Path
 import websockets
 import research
 import intelligence
-import decision, audit, learning, performance, continuity, policy, telemetry, storage, adaptive, forward
+import decision, audit, learning, performance, continuity, policy, telemetry, storage, adaptive, forward, pathlab
 
 ASSETS = ('BTC','ETH','SOL','XRP')
 DURATIONS = {5:'5m',15:'15m',60:'1h'}
@@ -87,7 +87,7 @@ def simulate_fill(asks,budget,rate,max_price=0.99):
     return {'qty':qty,'cost':cost,'fee':fees,'total':cost+fees,'avg':cost/qty if qty else 0.,'levels':levels}
 
 # Conservative research strategy; no fitted parameters from the trade export.
-STRATEGY='5.4 / forward intelligence'
+STRATEGY='5.5 / probability research'
 MIN_EDGE=.035
 MAX_EXPOSURE=.18
 MAX_POSITION=.08
@@ -311,7 +311,7 @@ class Journal:
                 self.db.execute("INSERT OR REPLACE INTO history_markets SELECT session,slug,asset,minutes,end,MAX(event='EXPIRED'),MAX(event='SETTLED') FROM prediction_history GROUP BY session,slug")
                 self.db.execute("INSERT INTO migrations VALUES('history_market_index')")
 
-        self.db.executescript(research.SCHEMA); self.db.execute('CREATE INDEX IF NOT EXISTS research_session_slug ON research_trades(session,slug)'); self.db.execute('CREATE INDEX IF NOT EXISTS predictions_slug_at ON predictions(slug,at)'); self.db.executescript(audit.SCHEMA); self.db.executescript(continuity.SCHEMA)
+        self.db.executescript(research.SCHEMA); self.db.execute('CREATE INDEX IF NOT EXISTS research_session_slug ON research_trades(session,slug)'); self.db.execute('CREATE INDEX IF NOT EXISTS predictions_slug_at ON predictions(slug,at)'); self.db.executescript(audit.SCHEMA); self.db.executescript(continuity.SCHEMA); self.db.executescript(pathlab.SCHEMA)
         self.db.execute('CREATE INDEX IF NOT EXISTS research_resolution ON research_trades(slug)'); self.db.execute('CREATE INDEX IF NOT EXISTS research_pending ON research_trades(end,slug) WHERE settlement IS NULL')
         self.integrity=self.db.execute('PRAGMA quick_check(1)').fetchone()[0]
         if self.integrity!='ok': raise RuntimeError('Database integrity check failed: '+self.integrity)
@@ -482,7 +482,7 @@ class Engine:
         fill=simulate_fill(b.asks,amount,m['fee'],min(.99,b.ask+.03))
         if fill['total']<self.cfg['minimum'] or fill['qty']<max(1,m['minsize']): return blocked('insufficient executable size')
         context=self.context(m['asset'],now); v=next((v for v in getattr(self,'views',[]) if v['slug']==slug),{}); p=v.get('prob'); p=(p if side=='UP' else 1-p) if p is not None else None
-        detail={'entry_type':'manual','strategy':STRATEGY,'context':context,'requested_amount':amount,'sizing':'user override','fee_rate':m['fee'],'levels':fill['levels'],'bot_snapshot':{k:v.get(k) for k in ('reason','side','prob','forecast_status','forward_plans','allocation','value_checks')}}
+        detail={'entry_type':'manual','strategy':STRATEGY,'context':context,'requested_amount':amount,'sizing':'user override','fee_rate':m['fee'],'levels':fill['levels'],'bot_snapshot':{k:v.get(k) for k in ('reason','side','prob','forecast_status','forward_plans','allocation','value_checks','path_estimates')}}
         if not b.current(time.time()) or m['end']<=time.time():return blocked('quote expired before commit')
         if self.j.enter(self.s,m,side,p,b.ask,fill,now,detail,allow_repeat=True,allow_multiple=True): self.log(f'MANUAL BUY {slug} {side} ${fill["total"]:.2f}')
         else: blocked('existing open position or insufficient cash')
@@ -498,7 +498,7 @@ class Engine:
         if not sale['complete']: self.log('Manual sale blocked: insufficient bid liquidity'); return
         if not b.sellable(time.time()) or m['end']<=time.time():return self.log('Manual sale blocked: quote expired')
         v=next((v for v in getattr(self,'views',[]) if v['slug']==slug),{})
-        context=dict(self.context(m['asset'],now),bot_snapshot={k:v.get(k) for k in ('reason','side','prob','forecast_status','forward_plans','allocation','value_checks')})
+        context=dict(self.context(m['asset'],now),bot_snapshot={k:v.get(k) for k in ('reason','side','prob','forecast_status','forward_plans','allocation','value_checks','path_estimates')})
         if self.j.sell(self.s,slug,sale,now,'Manual user override',context,t['trade_id']):
             with self.j.db: self.j.history(self.s,m,now,'MANUAL_EXIT_CONTEXT',self.context(m['asset'],now))
             self.log(f"MANUAL SOLD {slug} | P/L ${sale['net']-(t['cost']+t['fee'])*fraction:.2f}")
@@ -929,7 +929,7 @@ class Engine:
             if not up.fresh(time.time()) or not down.fresh(time.time()) or m['end']-time.time()<=2:
                 view['reason']='Quote expired before commit'; continue
             if self.j.enter(self.s,m,side,prob,b.ask,fill,time.time(),details,allow_repeat=True,allow_multiple=True):
-                self.profit_peaks.pop((self.s,m['slug']),None); cash-=fill['total']; exposure+=fill['total']; opened.append({'asset':m['asset'],'side':side,'end':m['end'],'slug':m['slug'],'cost':fill['cost'],'fee':fill['fee'],'detail':json.dumps(details)}); traded.add(m['slug']); view['reason']='Paper position opened'; view['action']='BUY'; self.log(f"PAPER {m['asset']} {DURATIONS[m['minutes']]} {side} | ${fill['total']:.2f} at {fill['avg']:.3f}")
+                self.profit_peaks.pop((self.s,m['slug']),None); cash-=fill['total']; exposure+=fill['total']; opened.append({'asset':m['asset'],'side':side,'end':m['end'],'slug':m['slug'],'cost':fill['cost'],'fee':fill['fee'],'qty':fill['qty'],'detail':json.dumps(details)}); traded.add(m['slug']); view['reason']='Paper position opened'; view['action']='BUY'; self.log(f"PAPER {m['asset']} {DURATIONS[m['minutes']]} {side} | ${fill['total']:.2f} at {fill['avg']:.3f}")
         for rank,(score,m,v,side,prob,conservative,b,up,down,maxprice,minimum_edge,scale,pending) in enumerate(sorted(candidates,key=lambda x:(-x[0],x[1]['slug'])),1):
             v['opportunity_rank']=rank
             commit_now=time.time()
@@ -957,9 +957,10 @@ class Engine:
             if not up.fresh(time.time()) or not down.fresh(time.time()) or m['end']-time.time()<=2:
                 v['reason']='Ranked candidate quote expired before commit';continue
             if self.j.enter(self.s,m,side,prob,b.ask,fill,time.time(),details,allow_repeat=True,allow_multiple=True):
-                cash-=fill['total'];exposure+=fill['total'];opened.append(dict(asset=m['asset'],side=side,end=m['end'],slug=m['slug'],cost=fill['cost'],fee=fill['fee'],detail=json.dumps(details)))
+                cash-=fill['total'];exposure+=fill['total'];opened.append(dict(asset=m['asset'],side=side,end=m['end'],slug=m['slug'],cost=fill['cost'],fee=fill['fee'],qty=fill['qty'],detail=json.dumps(details)))
                 v['reason']='Paper position opened';v['action']='BUY';self.log(f"PAPER ranked #{rank} {m['asset']} {DURATIONS[m['minutes']]} {side} | ${fill['total']:.2f}")
             else:v['reason']='Ranked candidate ledger rejected'
+        self.update_path_research(now,opened,prepared)
         for v in self.views:
             self.feed_health.observe(v['slug'],v.get('forecast_status','unavailable'),now)
             v['feed_health']=self.feed_health.report(v['slug'],now)
@@ -978,6 +979,39 @@ class Engine:
         self.market_trades=collections.defaultdict(lambda:collections.deque(maxlen=5000),{k:v for k,v in self.market_trades.items() if any(m['slug']==k and m['end']>now for m in self.markets.values())})
         self.pending={k:v for k,v in self.pending.items() if any(m['slug']==k and m['end']>now for m in self.markets.values())}
         active={m['slug'] for m in self.markets.values()}; self.flow_cache={k:v for k,v in getattr(self,'flow_cache',{}).items() if k in active}; self.recorded_predictions={k for k in getattr(self,'recorded_predictions',set()) if k[0]==self.s and k[1] in active}; self.research_ticks={k:v for k,v in getattr(self,'research_ticks',{}).items() if k in active}; self.hist=collections.defaultdict(lambda:collections.deque(maxlen=120),{k:v for k,v in self.hist.items() if k in active}); self.books={k:v for k,v in self.books.items() if k in self.wanted()}
+    def update_path_research(self,now,opened,prepared):
+        # Diagnostics only: never feed these unvalidated odds into entry/exit sizing.
+        if not hasattr(self,'path_recorder'):
+            self.path_recorder=pathlab.Recorder(self.j.db);self.path_cache={}
+        self.path_recorder.tick(now,self.markets.values(),self.views,self.books,prepared)
+        active={v['slug'] for v in self.views}
+        self.path_cache={k:x for k,x in self.path_cache.items() if k[0] in active}
+        for v in self.views:
+            if v.get('forecast_status')!='live' or v.get('fee') is None or not prepared.get(v['asset']) or not v.get('target') or v.get('forecast_trace',{}).get('spot_proxy_probability') is None:
+                # Don't show old path probabilities as though they're current.
+                for side in ('UP','DOWN'):self.path_cache.pop((v['slug'],side),None)
+                continue
+            estimates={}
+            for side in ('UP','DOWN'):
+                b=self.books.get(v['tokens'][side])
+                if not b or not b.fresh(now):continue
+                key=(v['slug'],side)
+                held=[t for t in opened if t['slug']==v['slug'] and t['side']==side and t.get('qty',0)>0]
+                qty=sum(t['qty'] for t in held)
+                cost=sum(t['cost']+t['fee'] for t in held)/qty if qty else None
+                signature=(round(cost,6) if cost is not None else None,round(qty,6), getattr(self,'path_model_generation',0))
+                cached=self.path_cache.get(key)
+                if cached and cached[1]==signature and now-cached[0]<1.:
+                    estimates[side]=cached[2];continue
+                p=v['prob'] if side=='UP' else 1-v['prob'];base=v['baseline'] if side=='UP' else 1-v['baseline']
+                needed=pathlab.break_even_bid(cost if cost is not None else b.ask+forward.fee(b.ask,v['fee']),v['fee'])
+                sim=pathlab.scenario(p,base,b.bid,b.ask,v['fee'],v['remaining'],v['minutes'],prepared[v['asset']],v['target'],side,needed)
+                ref=pathlab.estimate(getattr(self,'path_models',{}),v['asset'],v['minutes'],pathlab.current_phase(v['minutes'],v['remaining']),b.bid,p,base,needed-b.bid if needed is not None else None)
+                if sim:
+                    item={'at':now,'reference_bid':b.bid,'scenario':sim,'historical':ref,'held_qty':qty,'break_even_basis':'Held' if qty else 'New entry','break_even_bid':needed}
+                    estimates[side]=item;self.path_cache[key]=(now,signature,item)
+            if estimates:v['path_estimates']=estimates
+        self.status['Path research']=f'{len(self.path_recorder.active)} live observation windows | diagnostic only'
     def record_decisions(self):
         now=time.time()
         if not hasattr(self,'decision_ticks'): self.decision_ticks={}
@@ -1024,6 +1058,7 @@ class Engine:
                 if signals is None: signals=self.context(v['asset'],now)['signals']
                 f=flow_summary(self.market_trades[v['slug']],now,v['start'])
                 data={k:v.get(k) for k in ('remaining','spot','target','target_source','target_observed','prob','baseline','mode','side','edge','fee','display_prob','forecast_status','forecast_source','forecast_at','reason','action','entry_type','threshold','allocation','fill_check','memory','profile','opportunity_rank','opportunity_score','conservative_probability','value_checks','feed_health','target_health','forward_plan','forward_plans')}
+                if self.cfg.get('logging_profile')=='Research':data['path_estimates']=v.get('path_estimates')
                 data.update(accept=v.get('accept',True),minsize=v.get('minsize',1),action=v.get('decision',{}).get('action',data.get('action'))); data['features']=v.get('features'); data['depth']={side:{'bids':sorted(b.bids.items(),reverse=True)[:depth_levels],'asks':sorted(b.asks.items())[:depth_levels]} for side,b in [('UP',up),('DOWN',down)] if b} if up and down and depth_levels else None
                 data.update(logging_profile=self.cfg.get('logging_profile','Balanced'),context={'signals':signals},strategy=STRATEGY,running=self.running,flow=f,books_fresh=bool(up and down and up.fresh(now) and down.fresh(now)))
                 for name,b in [('up',up),('down',down)]:
@@ -1044,7 +1079,9 @@ class Engine:
             if self.stats_future is None and (cache.get('session_id')!=self.s or now-cache.get('stats_at',0)>=10):
                 if now-getattr(self,'stats_request_at',0)>=1 or getattr(self,'stats_request_session',None)!=self.s:
                     self.stats_request_at=now;self.stats_request_session=self.s
-                    self.stats_future=self.stats_executor.submit(performance.collect,self.path,self.s)
+                    refresh_paths=now-getattr(self,'paths_requested_at',0)>=60 or not hasattr(self,'path_models')
+                    if refresh_paths:self.paths_requested_at=now
+                    self.stats_future=self.stats_executor.submit(performance.collect,self.path,self.s,refresh_paths)
         elif cache.get('session_id')!=self.s or now-cache.get('stats_at',0)>=10:
             self.history_stats=cache=performance.collect(self.path,self.s)
         return cache if cache.get('session_id')==self.s else {}
@@ -1061,6 +1098,8 @@ class Engine:
         self.log_history(now,trades)
         stats=self.historical_stats(now)
         if stats.get('legacy_weights') is not None:self.calibration_weights=stats['legacy_weights']
+        if 'path_models' in stats and stats.get('stats_at')!=getattr(self,'path_model_generation',None):
+            self.path_models=stats['path_models'];self.path_summary=stats['path_summary'];self.path_model_generation=stats.get('stats_at')
         if stats.get('profiles') is not None:self.adaptive_profiles={(r['asset'],r['minutes']):r for r in stats['profiles']}
         self.status['Historical analytics']='Updated in background' if stats else 'Loading asynchronously'
         if getattr(self,'equity_cache_session',None)!=self.s or now-getattr(self,'equity_cache_at',0)>=5:
@@ -1079,7 +1118,7 @@ class Engine:
         for key in list(ASSETS)+list(DURATIONS):
             group=stats.get('perf_assets' if isinstance(key,str) else 'perf_durations',{})
             perf.append(dict(label=DURATIONS.get(key,key),**group.get(key,dict(n=0,wins=0,pnl=0,fees=0))))
-        self.state=dict(profiles=stats.get('profiles',[]),strategy_breakdown=stats.get('strategy_breakdown',[]),opportunities=stats.get('opportunities',[]),usage=stats.get('usage',{}),validation=stats.get('validation',[]),reviews=stats.get('reviews',[]),research=stats.get('research',[]),research_diagnostics=stats.get('research_diagnostics',{}),
+        self.state=dict(path_summary=getattr(self,'path_summary',[]),profiles=stats.get('profiles',[]),strategy_breakdown=stats.get('strategy_breakdown',[]),opportunities=stats.get('opportunities',[]),usage=stats.get('usage',{}),validation=stats.get('validation',[]),reviews=stats.get('reviews',[]),research=stats.get('research',[]),research_diagnostics=stats.get('research_diagnostics',{}),
             running=self.running,session=s,config=dict(self.cfg),markets=self.views,equity=equity,estimated=any(v is None for v in marks.values()),marks=marks,trades=trades,
             settled=stats.get('settled',0),wins=stats.get('wins',0),pnl=pnl,fees=stats.get('fees',0),exposure=exposure,perf=perf,calibration=stats.get('calibration',[]),
             pred_n=stats.get('pred_n',0),brier=stats.get('brier'),baseline_brier=stats.get('baseline_brier'),leaders=list(self.leaders),activity=list(self.activity),tape=list(self.tape),

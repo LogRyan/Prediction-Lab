@@ -1,3 +1,10 @@
+# 5.5 — Probability Research (experimental)
+
+- Continuous deterministic bid-path scenarios, target-hit probabilities, conditional time to target, adverse moves, peak/low and fee-inclusive break-even estimates.
+- Compact independent path observations; missing feed coverage censors windows, no tick archive.
+- Chronological grouped validation with overlap embargo, Brier comparisons and diagnostic-only conditional estimates.
+- Probabilities tab and offline dense/sparse inspection tool; no changes to 5.4 paper entry/exit policy or historical ledgers.
+
 # 5.4 — Forward Intelligence (experimental)
 
 - New paper-only forward value policy and scenario-based quote estimates; separate settlement and review-horizon continuation estimates.

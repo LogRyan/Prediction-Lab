@@ -2,7 +2,7 @@
 
 **A desktop prediction-market research lab for paper trading and strategy experiments.**
 
-Prediction Lab streams public Polymarket order-book data and Coinbase spot-price proxies, estimates probabilities, simulates entries and exits against observed depth, and records decisions and outcomes in a local SQLite journal. Version **5.4** adds an opt-in forward-value paper policy, meaningful allocation tiers, price scenarios, and position-focused settlement recovery. Existing wallets retain their selected policy.
+Prediction Lab streams public Polymarket order-book data and Coinbase spot-price proxies, estimates probabilities, simulates entries and exits against observed depth, and records decisions and outcomes in a local SQLite journal. Version **5.5** adds price-path probabilities, fee-inclusive recovery estimates, compact observation windows, and chronological validation on top of 5.4’s forward-value paper policy. Existing wallets retain their selected policy.
 
 > **Paper trading only.** No real-money orders, wallet connections, deposits, exchange credentials, or signing. Experimental strategies are not validated as profitable.
 
@@ -44,6 +44,19 @@ Double-click **Install.cmd** to copy the source into your local application dire
 - The journal is outside the Git repository, so normal updates do not overwrite paper wallet history.
 - Use **Backup database** in the application before making major changes. The installer also makes a SQLite backup on upgrade.
 - Local journals, CSV exports, environment files, credentials, logs, build artifacts and virtual environments are excluded by .gitignore. Do not attach private exports to public GitHub issues.
+
+## What's new in 5.5 — Probability Research
+
+The **Probabilities** tab separates three different questions: settlement probability (existing market card), probability at a particular review time (Forward tab), and probability of observing a target at any sampled step during a review window (new tab). These are different events, not interchangeable probabilities.
+
+- **Live scenarios:** 64 deterministic antithetic spot paths, eight checkpoints per path, using current spot/target, volatility, drift, contract quote and forecast. Shows bid gains of 3/5/10/20¢, 5¢ adverse move, conditional median time to +5¢, median low/peak bids and fee-inclusive break-even probability. The horizon is 45/90/180 seconds for 5m/15m/1h, shortened near expiration. A hypothetical new entry uses the current ask plus fee; held positions use aggregate remaining entry cost. These are heuristic, unvalidated quote scenarios, not executable full-position liquidation or guaranteed target fills. Display updates about once a second while live inputs are available; missing inputs hide the estimates.
+- **Observed paths:** independently collect one window per market/side near 75%, 50%, and 25% time remaining. Sample fresh sellable bids once per second over fixed 45/90/180s windows. Record extrema, first sampled hit times, coverage and anchor features in a compact additive SQLite table. Missing coverage (over 2.5s between eligible samples, insufficient sample count, market identity change or late completion) censors the window instead of assigning a failed target. Incomplete windows lost on shutdown are not counted.
+- **Historical evidence:** price and forecast-signal bands shrink to a phase baseline. Use the most recent 36,000 windows across wallets for fitting; complete markets only, grouped by identity, chronological 70/30 split with an overlap embargo and equal market weighting. Require at least 40 fit and 20 scored holdout markets; the conditional model must improve +5¢ Brier by >0.002 without worsening −5¢ Brier. The table also shows the saved spot scenario +5¢ Brier when available (same event, fixed horizon; count shown). This is a diagnostic threshold, not a statistical proof. Historical estimates only appear near matching sampling phases and with sufficient observations. Break-even and median extrema/time remain descriptive.
+- **Storage:** one compact record per completed/censored observation window, at most six per market across wallets. No tick archive. Existing logging and retention remain unchanged; Research-profile snapshot exports include scenario summaries; Balanced and Lightweight avoid that repeated payload. Manual override snapshots retain the latest displayed estimates. No deletion or backfill of old history.
+- **Offline inspection:** run `python path_validate.py path/to/journal.sqlite3` for dense validation; or `python path_validate.py history.csv SESSION` to count observed rises/falls from old sparse exports without labeling gaps as misses. CSV results are not imported as learned probabilities.
+- **Execution:** all existing policy choices, 5.4 allocation limits, fees, ledger, fresh-book checks and manual controls remain unchanged. Probability research is read-only with respect to paper orders. No new automatic promotion or real orders. Scenario fractions, historical hit rates and return are not yet validated as profitable.
+
+See TEST-RESULTS-5.5.txt for test results and limitations.
 
 ## What's new in 5.4 — Forward Intelligence (experimental)
 

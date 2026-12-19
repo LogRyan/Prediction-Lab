@@ -1,0 +1,112 @@
+test_calibration (test_417.Updates.test_calibration) ... ok
+test_replay_settlement (test_417.Updates.test_replay_settlement) ... ok
+test_audit_drain_reopen_and_queue_limit (test_50.AdaptiveTests.test_audit_drain_reopen_and_queue_limit) ... ok
+test_engine_integration_offline (test_50.AdaptiveTests.test_engine_integration_offline) ... ok
+test_forecast_trace_reconciles (test_50.AdaptiveTests.test_forecast_trace_reconciles) ... ok
+test_gate_priority (test_50.AdaptiveTests.test_gate_priority) ... ok
+test_reviews_partial_and_settlement (test_50.AdaptiveTests.test_reviews_partial_and_settlement) ... ok
+test_validation_and_duplicates (test_50.AdaptiveTests.test_validation_and_duplicates) ... ok
+test_independent_rest_recovery_one_sided (test_501.ContinuityTests.test_independent_rest_recovery_one_sided) ... ok
+test_live_partial_last_known_recovered (test_501.ContinuityTests.test_live_partial_last_known_recovered) ... ok
+test_new_market_does_not_inherit_old_prediction (test_501.ContinuityTests.test_new_market_does_not_inherit_old_prediction) ... ok
+test_one_sided_book_does_not_become_executable_forecast (test_501.ContinuityTests.test_one_sided_book_does_not_become_executable_forecast) ... ok
+test_spot_only_updates_with_no_executable_books (test_501.ContinuityTests.test_spot_only_updates_with_no_executable_books) ... ok
+test_analytics_and_immediate_ledger_update (test_502.FastTests.test_analytics_and_immediate_ledger_update) ... ok
+test_callback_refresh_without_rebinding (test_502.FastTests.test_callback_refresh_without_rebinding) ... ok
+test_live_loop_offline_start_and_stop (test_502.FastTests.test_live_loop_offline_start_and_stop) ... ok
+test_prepared_spot_matches_direct (test_502.FastTests.test_prepared_spot_matches_direct) ... ok
+test_retained_canvas (test_502.FastTests.test_retained_canvas) ... ok
+test_slow_stats_cannot_block_publish_or_leak_session (test_502.FastTests.test_slow_stats_cannot_block_publish_or_leak_session) ... ok
+test_budget_settings_preserved_and_validated (test_503.AllocationTests.test_budget_settings_preserved_and_validated) ... ok
+test_caps_scale_and_speculation (test_503.AllocationTests.test_caps_scale_and_speculation) ... ok
+test_depth_and_marginal_edge (test_503.AllocationTests.test_depth_and_marginal_edge) ... ok
+test_full_engine_10k_entry (test_503.AllocationTests.test_full_engine_10k_entry) ... ok
+test_target_vs_legacy (test_503.AllocationTests.test_target_vs_legacy) ... ok
+test_audit_nonfinite_feature_does_not_lose_record (test_51.AdaptiveExecution.test_audit_nonfinite_feature_does_not_lose_record) ... ok
+test_complementary_quotes_display_only (test_51.AdaptiveExecution.test_complementary_quotes_display_only) ... ok
+test_controls_and_asset_headroom (test_51.AdaptiveExecution.test_controls_and_asset_headroom) ... ok
+test_export_atomic_and_backward_compatible (test_51.AdaptiveExecution.test_export_atomic_and_backward_compatible) ... ok
+test_invalid_out_of_order_delta_invalidates_book (test_51.AdaptiveExecution.test_invalid_out_of_order_delta_invalidates_book) ... ok
+test_new_shadow_wallets_isolated_and_thresholds (test_51.AdaptiveExecution.test_new_shadow_wallets_isolated_and_thresholds) ... ok
+test_no_forecast_from_crossed_or_one_bound (test_51.AdaptiveExecution.test_no_forecast_from_crossed_or_one_bound) ... ok
+test_official_target_persists_restart_and_never_crosses_identity (test_51.AdaptiveExecution.test_official_target_persists_restart_and_never_crosses_identity) ... ok
+test_opportunity_dedup_and_partial_cost (test_51.AdaptiveExecution.test_opportunity_dedup_and_partial_cost) ... ok
+test_audit_heartbeat_and_actual_trade_action (test_52.PolicyTests.test_audit_heartbeat_and_actual_trade_action) ... ok
+test_reentry_requires_change_and_excludes_partial_count (test_52.PolicyTests.test_reentry_requires_change_and_excludes_partial_count) ... ok
+test_settings_migration_and_compact (test_52.PolicyTests.test_settings_migration_and_compact) ... ok
+test_value_exit_keeps_baseline_and_other_exits (test_52.PolicyTests.test_value_exit_keeps_baseline_and_other_exits) ... ok
+test_archive_failure_leaves_history (test_52.StorageTests.test_archive_failure_leaves_history) ... ok
+test_archive_preview_apply_protects_financial_and_unresolved_history (test_52.StorageTests.test_archive_preview_apply_protects_financial_and_unresolved_history) ... ok
+test_verified_backup_rotation_and_legacy_preservation (test_52.StorageTests.test_verified_backup_rotation_and_legacy_preservation) ... ok
+test_config (test_53.TestAdaptive.test_config) ... ok
+test_feed_health_retry (test_53.TestAdaptive.test_feed_health_retry) ... ok
+test_profiles_embargo_not_promoted (test_53.TestAdaptive.test_profiles_embargo_not_promoted) ... ok
+test_rank_and_profile_discount (test_53.TestAdaptive.test_rank_and_profile_discount) ... ok
+test_ranked_engine_commits_stronger_first_and_honors_cap (test_53.TestAdaptive.test_ranked_engine_commits_stronger_first_and_honors_cap) ... ok
+test_replay_skips_missing_or_future_quotes (test_53.TestAdaptive.test_replay_skips_missing_or_future_quotes) ... ok
+test_session_settings_and_active_ledger_refresh (test_53.TestAdaptive.test_session_settings_and_active_ledger_refresh) ... ok
+test_snapshot_replay_determinism_and_no_unresolved_payout (test_53.TestAdaptive.test_snapshot_replay_determinism_and_no_unresolved_payout) ... ok
+test_value_and_memory (test_53.TestAdaptive.test_value_and_memory) ... ok
+test_config_backward_compatible (test_54.ForwardTests.test_config_backward_compatible) ... ok
+test_engine_budget_and_forward_policy (test_54.ForwardTests.test_engine_budget_and_forward_policy) ... ok
+test_engine_rejects_tiny_fill (test_54.ForwardTests.test_engine_rejects_tiny_fill) ... ok
+test_open_market_priority (test_54.ForwardTests.test_open_market_priority) ... ok
+test_outage_wrong_identity_then_official_settlement (test_54.ForwardTests.test_outage_wrong_identity_then_official_settlement) ... ok
+test_parallel_forward_pair_isolated (test_54.ForwardTests.test_parallel_forward_pair_isolated) ... ok
+test_scenario_bounds_and_missing_data (test_54.ForwardTests.test_scenario_bounds_and_missing_data) ... ok
+test_tiers_and_minimum (test_54.ForwardTests.test_tiers_and_minimum) ... ok
+test_validation_no_future_sample_no_observation (test_54.ForwardTests.test_validation_no_future_sample_no_observation) ... ok
+test_value_not_roi (test_54.ForwardTests.test_value_not_roi) ... ok
+test_break_even (test_55.PathTests.test_break_even) ... ok
+test_chronological_grouping (test_55.PathTests.test_chronological_grouping) ... ok
+test_diagnostics_integration_and_no_policy_change (test_55.PathTests.test_diagnostics_integration_and_no_policy_change) ... ok
+test_gap_censored_even_after_hit (test_55.PathTests.test_gap_censored_even_after_hit) ... ok
+test_missing_data_does_not_anchor (test_55.PathTests.test_missing_data_does_not_anchor) ... ok
+test_overlapping_market_embargo (test_55.PathTests.test_overlapping_market_embargo) ... ok
+test_path_first_hit_and_restart_dedup (test_55.PathTests.test_path_first_hit_and_restart_dedup) ... ok
+test_scenario_deterministic_monotonic (test_55.PathTests.test_scenario_deterministic_monotonic) ... ok
+test_small_sample_not_validated (test_55.PathTests.test_small_sample_not_validated) ... ok
+test_wrong_period_censored (test_55.PathTests.test_wrong_period_censored) ... ok
+test_book_sequence (test_engine.Tests.test_book_sequence) ... ok
+test_early_loss_policy (test_engine.Tests.test_early_loss_policy) ... ok
+test_early_sale (test_engine.Tests.test_early_sale) ... ok
+test_fee_and_partial_depth (test_engine.Tests.test_fee_and_partial_depth) ... ok
+test_full_entry_window (test_engine.Tests.test_full_entry_window) ... ok
+test_journal (test_engine.Tests.test_journal) ... ok
+test_prediction_history (test_engine.Tests.test_prediction_history) ... ok
+test_predictive_forecast (test_engine.Tests.test_predictive_forecast) ... ok
+test_priority_exit (test_engine.Tests.test_priority_exit) ... ok
+test_protective_exit (test_engine.Tests.test_protective_exit) ... ok
+test_resolution_guard (test_engine.Tests.test_resolution_guard) ... ok
+test_snapshot_freshness (test_engine.Tests.test_snapshot_freshness) ... ok
+test_causal (test_intelligence.Intelligence.test_causal) ... ok
+test_empty (test_intelligence.Intelligence.test_empty) ... ok
+test_replay_empty (test_intelligence.Intelligence.test_replay_empty) ... ok
+test_large_history_migration_and_publish (test_performance.Performance.test_large_history_migration_and_publish) ... ok
+test_defaults (test_policy.Policy.test_defaults) ... ok
+test_eight_percent_cap (test_policy.Policy.test_eight_percent_cap) ... ok
+test_hold (test_policy.Policy.test_hold) ... ok
+test_manual (test_policy.Policy.test_manual) ... ok
+test_sizing (test_policy.Policy.test_sizing) ... ok
+test_multiple_partial_settlement (test_positions.Lots.test_multiple_partial_settlement) ... ok
+test_settlement (test_research.Research.test_settlement) ... ok
+test_time (test_research.Research.test_time) ... ok
+test_adaptive_exit (test_strategy_4193.StrategyTests.test_adaptive_exit) ... ok
+test_risk (test_strategy_4193.StrategyTests.test_risk) ... ok
+test_migrate_reenter_settle (test_upgrade.Upgrade.test_migrate_reenter_settle) ... ok
+test_one_sided (test_upgrade.Upgrade.test_one_sided) ... ok
+test_speculative (test_upgrade.Upgrade.test_speculative) ... ok
+
+----------------------------------------------------------------------
+Ran 98 tests in 1.292s
+
+OK
+
+5.5 verification scope
+- 98 offline unit and regression tests (88 previous + 10 added probability tests).
+- Python source compilation passed.
+- Synthetic benchmark: 40 evaluate+publish loops; median 13.2 ms, p95 25.2 ms, max 115.5 ms
+  Single Linux execution environment, 12 markets and seeded ledger; not a Windows or live-feed latency guarantee.
+- Older sparse history was inspected using path_validate.py. Sparse samples cannot establish continuous target-hit outcomes or calibrate the new model.
+- No native Windows launch, installer execution, live trading feed, multi-day database growth, profitability or real fill validation in this environment.
+- New odds are diagnostic only. No automatic strategy promotion.

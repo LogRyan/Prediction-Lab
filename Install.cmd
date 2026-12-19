@@ -35,7 +35,7 @@ if /i not "%CD%"=="%APP%" (
   copy /y "%~dp0app.py" "%APP%\app.py" >nul || goto fail
   copy /y "%~dp0requirements.txt" "%APP%\requirements.txt" >nul || goto fail
   copy /y "%~dp0README.md" "%APP%\README.md" >nul || goto fail
-  copy /y "%~dp0TEST-RESULTS-5.4.txt" "%APP%\TEST-RESULTS-5.4.txt" >nul || goto fail
+  copy /y "%~dp0TEST-RESULTS-5.5.txt" "%APP%\TEST-RESULTS-5.5.txt" >nul || goto fail
   copy /y "%~dp0Storage.cmd" "%APP%\Storage.cmd" >nul || goto fail
   copy /y "%~dp0Launch.cmd" "%APP%\Launch.cmd" >nul || goto fail
 )
@@ -43,8 +43,8 @@ if /i not "%CD%"=="%APP%" (
 "%APP%\.venv\Scripts\python.exe" -m pip install -r "%APP%\requirements.txt" || goto fail
 powershell -NoProfile -Command "$w=New-Object -ComObject WScript.Shell; $p=Join-Path $env:LOCALAPPDATA 'PredictionLab\app'; $s=$w.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Prediction Lab.lnk')); $s.TargetPath=Join-Path $p 'Launch.cmd'; $s.WindowStyle=7; $s.WorkingDirectory=$p; $s.Save(); $m=Join-Path ([Environment]::GetFolderPath('Programs')) 'Prediction Lab.lnk'; $s=$w.CreateShortcut($m); $s.TargetPath=Join-Path $p 'Launch.cmd'; $s.WindowStyle=7; $s.WorkingDirectory=$p; $s.Save()"
 if errorlevel 1 echo Shortcut creation failed; use Launch.cmd in %APP%.
-echo Prediction Lab 5.4 installed. All trading is simulated.
-"%APP%\.venv\Scripts\python.exe" -c "import sys; sys.path.insert(0, r'%APP%'); import app, decision, audit, learning, performance, rendering, continuity, shadow, exports, policy, telemetry, storage, adaptive, replay53, forward" || goto fail
+echo Prediction Lab 5.5 installed. All trading is simulated.
+"%APP%\.venv\Scripts\python.exe" -c "import sys; sys.path.insert(0, r'%APP%'); import app, decision, audit, learning, performance, rendering, continuity, shadow, exports, policy, telemetry, storage, adaptive, replay53, forward, pathlab" || goto fail
 start "" "%APP%\Launch.cmd"
 exit /b 0
 :fail
